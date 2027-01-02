@@ -243,7 +243,7 @@ const kind = tag.slice(8, -1);
     for (const k of ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) Object.defineProperty(loc, k, { value: at[k], enumerable: true });
     def(g, 'WorkerLocation', WorkerLocation); def(g, 'location', loc);
     class WorkerNavigator {}
-    const nav = Object.assign(new WorkerNavigator(), Object.fromEntries(['userAgent', 'appName', 'appCodeName', 'appVersion', 'product', 'platform', 'language', 'languages', 'onLine', 'hardwareConcurrency'].map((k) => [k, g.navigator[k]])));
+    const nav = Object.assign(new WorkerNavigator(), Object.fromEntries(['userAgent', 'appName', 'appCodeName', 'appVersion', 'product', 'platform', 'userAgentData', 'language', 'languages', 'onLine', 'hardwareConcurrency'].map((k) => [k, g.navigator[k]])));
     inner.workerNavigator(nav);
     def(g, 'WorkerNavigator', WorkerNavigator); def(g, 'navigator', nav);
     def(g, 'self', g); def(g, 'name', name);

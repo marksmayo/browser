@@ -94,6 +94,7 @@
 {
   function* n() { let i = 0; while (true) yield i++; } same([n().filter(x => x % 2).map(x => x * x).drop(1).take(3).toArray(), n().take(5).reduce((a, b) => a + b), n().some(x => x > 5), n().take(3).every(x => x < 3), n().find(x => x > 7), [...Iterator.from({ next() { return { done: this.d = !this.d ? false : true, value: 1 }; } }).take(1)], n().take(2).flatMap(x => [x, x]).toArray()], [[9, 25, 49], 10, true, true, 8, [1], [0, 0, 1, 1]]); let t = 0; n().take(3).forEach(x => t += x); same(t, 3); throws(RangeError, () => n().take(-1));
   same([encodeURIComponent('a b&ü😀'), decodeURIComponent('%C3%BC%F0%9F%98%80'), encodeURI('http://x/?a=ü b#c'), decodeURI('%23%41'), escape('ü a'), unescape('%FC%20%u0041')], ['a%20b%26%C3%BC%F0%9F%98%80', 'ü😀', 'http://x/?a=%C3%BC%20b#c', '%23A', '%FC%20a', 'ü A']); throws(URIError, () => decodeURIComponent('%')); throws(URIError, () => encodeURIComponent('\ud800'));
+  same([(x) => `a${x}b`, (x) => String.raw`${x}`, (x) => [x, `c`], (x) => (`${(x)}`) + `d`, { f: async (x) => `e` }.f].map(String), ['(x) => `a${x}b`', '(x) => String.raw`${x}`', '(x) => [x, `c`]', '(x) => (`${(x)}`) + `d`', 'async (x) => `e`']);
   same([globalThis === this, typeof nothing_at_all, isNaN(undefined), Function.prototype.toString.call(class Q { a() {} }), Function.prototype.toString.call(Math.max).includes('native code')], [true, 'undefined', true, 'class Q { a() {} }', true]);
 }
 // Shared memory.

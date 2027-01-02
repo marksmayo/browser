@@ -784,6 +784,26 @@ const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color
     <button name=go value=1 id=b>Go</button></form><details id=d><summary id=su>more</summary><p id=in>inside</p></details><a href='#h' id=a>up</a>";
 
 #[test]
+fn scripts_hear_the_same_names_as_servers() {
+    // Only pages that came safely are told in parts.
+    assert_eq!(Hands::on("<!DOCTYPE html><p>x</p>").eval("[isSecureContext, 'userAgentData' in navigator]"), "false,false");
+    let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+    let page = Page::build(&Url::parse("https://site.example/").unwrap(), "<!DOCTYPE html><p>x</p>", &mut net, &mut fonts, 800.0, 600.0, true);
+    let mut p = Hands { net, fonts, page };
+    assert_eq!(p.eval("navigator.userAgent + '|' + navigator.appVersion"), format!("{}|{}", crate::net::USER_AGENT, &crate::net::USER_AGENT[8..]));
+    let system = match crate::net::SYSTEM {
+        "Windows" => "Win32",
+        "macOS" => "MacIntel",
+        _ => "Linux x86_64",
+    };
+    assert_eq!(p.eval("[navigator.platform, navigator.vendor, navigator.productSub]"), format!("{system},Google Inc.,20030107"));
+    assert_eq!(p.eval("navigator.userAgentData.brands.map((b) => b.brand + ' ' + b.version)"), "Chromium 159,Swish 0,Not?A_Brand 24");
+    assert_eq!(p.eval("[navigator.userAgentData.mobile, navigator.userAgentData.platform, JSON.stringify(navigator.userAgentData).length > 50]"), format!("false,{},true", crate::net::SYSTEM));
+    p.eval("navigator.userAgentData.getHighEntropyValues(['uaFullVersion', 'model', 'nonsense']).then((v) => { window.told = Object.keys(v) + ' ' + v.uaFullVersion })");
+    assert_eq!(p.eval("window.told"), "brands,mobile,platform,uaFullVersion,model 159.0.0.0");
+}
+
+#[test]
 fn an_emoji_of_several_characters_is_passed_and_deleted_whole() {
     let mut p = Hands::on("<!DOCTYPE html><input id=q>");
     let value = |p: &Hands| crate::forms::value(&p.page.dom, p.id("q"));

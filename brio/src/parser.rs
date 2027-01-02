@@ -2274,8 +2274,8 @@ impl<'a> Parser<'a> {
                             return self.unexpected();
                         }
                     }
+                    self.tok.end = self.lex.at as Pos;
                     self.advance()?;
-                    self.prev_end = 0;
                     e = Expr::Tagged(Box::new(e), Rc::new(quasis), exprs, pos);
                 }
                 _ => return Ok(if chain { Expr::Chain(Box::new(e)) } else { e }),
@@ -2373,8 +2373,8 @@ impl<'a> Parser<'a> {
                         return self.unexpected();
                     }
                 }
+                self.tok.end = self.lex.at as Pos;
                 self.advance()?;
-                self.prev_end = 0;
                 Ok(Expr::Template(texts, exprs))
             }
             T::Name => {

@@ -764,6 +764,9 @@ impl Net {
         if !given("accept-encoding") {
             req = req.set("Accept-Encoding", "gzip, deflate, br");
         }
+        for (k, v) in hints(url) {
+            req = req.set(k, &v);
+        }
         if let Some(o) = ask.origin {
             req = req.set("Origin", o);
         }
@@ -1090,14 +1093,49 @@ pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
     }
 }
 
-/// How the browser introduces itself: the system it runs on, the engine and the browser.
+/// The release of Chrome whose names the browser goes by: sites give other names less, or nothing.
+macro_rules! chrome {
+    () => {
+        "159"
+    };
+}
+macro_rules! agent {
+    ($system:literal) => {
+        concat!("Mozilla/5.0 (", $system, ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/", chrome!(), ".0.0.0 Safari/537.36 Swish/0.1")
+    };
+}
+
+/// How the browser introduces itself: as Chrome does, with its own name at the end, like Edge and Opera.
+/// The system is one of three that never change, as in Chrome, so that it tells little of whose it is.
 pub const USER_AGENT: &str = if cfg!(windows) {
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Gliss/0.1 Swish/0.1"
+    agent!("Windows NT 10.0; Win64; x64")
 } else if cfg!(target_os = "macos") {
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Gliss/0.1 Swish/0.1"
+    agent!("Macintosh; Intel Mac OS X 10_15_7")
 } else {
-    "Mozilla/5.0 (X11; Linux x86_64) Gliss/0.1 Swish/0.1"
+    agent!("X11; Linux x86_64")
 };
+
+/// The names and releases behind it (User-Agent Client Hints, 3): the engine pages are to take it for,
+/// the browser itself, and one that is nobody's, so that sites do not count on a fixed list.
+pub const BRANDS: [(&str, &str); 3] = [("Chromium", chrome!()), ("Swish", "0"), ("Not?A_Brand", "24")];
+
+/// The system by the name that client hints have for it.
+pub const SYSTEM: &str = if cfg!(windows) {
+    "Windows"
+} else if cfg!(target_os = "macos") {
+    "macOS"
+} else {
+    "Linux"
+};
+
+/// What servers are told without asking for it, if nobody on the way can read it.
+fn hints(url: &Url) -> Vec<(&'static str, String)> {
+    if url.scheme() != "https" && !local(url) {
+        return Vec::new();
+    }
+    let brands: Vec<String> = BRANDS.iter().map(|(n, v)| format!("\"{n}\";v=\"{v}\"")).collect();
+    vec![("Sec-CH-UA", brands.join(", ")), ("Sec-CH-UA-Mobile", "?0".into()), ("Sec-CH-UA-Platform", format!("\"{SYSTEM}\""))]
+}
 
 #[cfg(test)]
 mod tests {
@@ -1315,6 +1353,22 @@ mod tests {
         net.page = None;
         let own = [("accept".to_string(), "text/x-test".to_string()), ("Accept-Language".to_string(), "mi".to_string())];
         assert_eq!(text(&net.request(&at, "GET", &own, None).unwrap()), "-|text/x-test|mi");
+    }
+
+    #[test]
+    fn the_browser_goes_by_the_names_of_chrome_and_its_own() {
+        fn names(request: &str) -> Vec<u8> {
+            let all = ["user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"];
+            reply("200 OK", "", all.map(|n| sent(request, n)).join("|").as_bytes())
+        }
+        let said = text(&Net::default().fetch(&serve(names)).unwrap());
+        let said: Vec<&str> = said.split('|').collect();
+        assert!(said[0].starts_with("Mozilla/5.0 (") && said[0].ends_with(") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Swish/0.1"), "{}", said[0]);
+        assert_eq!(said[1], r#""Chromium";v="159", "Swish";v="0", "Not?A_Brand";v="24""#);
+        assert_eq!(said[2..], ["?0", &format!("\"{SYSTEM}\"")]);
+        // Over plain HTTP anybody on the way could read them.
+        assert!(hints(&Url::parse("http://site.example/").unwrap()).is_empty());
+        assert_eq!(hints(&Url::parse("https://site.example/").unwrap()).len(), 3);
     }
 
     #[test]

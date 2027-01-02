@@ -1998,6 +1998,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             "width" => Value::from(h.viewport.0 as f64),
             "height" => Value::from(h.viewport.1 as f64),
             "agent" => s(crate::net::USER_AGENT, ctx),
+            "brands" => s(&serde_json::json!(crate::net::BRANDS).to_string(), ctx),
+            "system" => s(crate::net::SYSTEM, ctx),
             "quirks" => Value::from(h.dom.quirks),
             // The load was stopped, or the page is being left.
             "halted" => Value::from(crate::halt::over()),

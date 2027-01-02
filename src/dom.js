@@ -6212,8 +6212,8 @@
   };
   const win = {
     window: g, self: g, top: farAbove ? farAbove.top : g, parent: farAbove ? farAbove.parent : g, frames: g, document, location, console,
-    navigator: { userAgent: N.env('agent'), appName: 'Netscape', appCodeName: 'Mozilla', appVersion: N.env('agent').slice(8), product: 'Gecko',
-      platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, javaEnabled() { return false; } },
+    navigator: { userAgent: N.env('agent'), appName: 'Netscape', appCodeName: 'Mozilla', appVersion: N.env('agent').slice(8), product: 'Gecko', productSub: '20030107',
+      platform: { Windows: 'Win32', macOS: 'MacIntel' }[N.env('system')] || 'Linux x86_64', vendor: 'Google Inc.', vendorSub: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, javaEnabled() { return false; } },
     screen: { width: N.env('width'), height: N.env('height'), availWidth: N.env('width'), availHeight: N.env('height'), colorDepth: 24, pixelDepth: 24 },
     innerWidth: N.env('width'), innerHeight: N.env('height'), outerWidth: N.env('width'), outerHeight: N.env('height'),
     devicePixelRatio: N.env('scale'), scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: N.env('name'), closed: false, frameElement: null, opener: null,
@@ -6901,6 +6901,28 @@
   if (opaque) for (const k of ['localStorage', 'sessionStorage']) Object.defineProperty(g, k, { get() { notHere(k); }, configurable: true, enumerable: true });
   Object.defineProperty(g, 'origin', { get() { return HOME; }, configurable: true });
   def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || (farAbove !== null && /^(about|data|blob):$/.test(location.protocol) && N.env('safe')) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
+  // User-Agent Client Hints, 4: what the user agent says, in parts. What would help to tell people apart is left empty.
+  if (g.isSecureContext) {
+    class NavigatorUAData {
+      constructor(key) { if (key !== N) throw new TypeError('Illegal constructor'); }
+      get brands() { return BRANDS; }
+      get mobile() { return false; }
+      get platform() { return N.env('system'); }
+      toJSON() { return { brands: BRANDS, mobile: false, platform: this.platform }; }
+      getHighEntropyValues(hints) {
+        return new Promise((resolve) => {
+          const full = BRANDS.map((b) => ({ brand: b.brand, version: b.version + '.0.0.0' }));
+          const more = { architecture: '', bitness: '', formFactors: ['Desktop'], fullVersionList: full, model: '', platformVersion: '', uaFullVersion: full[0].version, wow64: false };
+          const out = this.toJSON();
+          for (const h of Array.from(hints, String)) if (Object.prototype.hasOwnProperty.call(more, h)) out[h] = more[h];
+          resolve(out);
+        });
+      }
+    }
+    const BRANDS = Object.freeze(JSON.parse(N.env('brands')).map(([brand, version]) => Object.freeze({ brand, version })));
+    def(g, 'NavigatorUAData', NavigatorUAData);
+    Object.defineProperty(g.navigator, 'userAgentData', { value: new NavigatorUAData(N), enumerable: true, configurable: true });
+  }
   for (const [k, f] of Object.entries(dialogsOf(document))) def(g, k, f);
   def(g, 'print', () => {});
   def(g, 'open', () => null);
