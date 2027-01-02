@@ -26,10 +26,10 @@ Chrome in every page.
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
 | 3. Engine | 69 | 14 | 32 | 12 | 11 | 157 |
-| 4. Browser features | 22 | 6 | 6 | 6 | 4 | 56 |
+| 4. Browser features | 21 | 5 | 6 | 6 | 4 | 55.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **25** | **49** | **23** | **15** | **239** |
+| **All** | **111** | **24** | **49** | **23** | **15** | **238.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -380,7 +380,6 @@ Done:
 | # | Task | Size |
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
-| 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts) | S |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold | S |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |

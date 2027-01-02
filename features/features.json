@@ -633,7 +633,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: folders, a bookmarks bar, dragging in it, its lists and the bookmarks page, tags, keywords, bookmarklets, import from other browsers and import and export as HTML, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again. Sync is not counted here: it has an event of its own, \"Password manager and sync across devices\""
+      "note": "Swish: folders, separators, a bookmarks bar, dragging in it, its lists and the bookmarks page, tags, keywords, bookmarklets (one that returns a string shows it as the page), import of the bookmarks and history of other browsers and import and export of bookmarks as HTML, the list of Back and Forward by holding them or with the other button, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again. Sync is not counted here: it has an event of its own, \"Password manager and sync across devices\""
     },
     {
       "category": "Browser",
