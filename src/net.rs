@@ -97,7 +97,8 @@ pub struct Net {
     pub refer: Referrer,
     /// Ask servers again even for what the cache holds: the user reloaded.
     pub again: bool,
-    /// The page that sent a form, while going to where it leads.
+    /// The page whose link, form or script has the document that is fetched asked for. None if that is the
+    /// user's own doing: an address typed, or a bookmark.
     pub sender: Option<Url>,
     /// The next fetch is a page asked for by sending a form: its content type and body.
     pub post: Option<(String, Vec<u8>)>,
@@ -146,9 +147,9 @@ impl Redirect {
 
 /// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
 /// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
-pub fn prefetch(url: &Url, again: bool, into: Option<crate::downloads::Taker>) -> crate::map::HashMap<String, Resource> {
+pub fn prefetch(url: &Url, again: bool, sender: Option<Url>, into: Option<crate::downloads::Taker>) -> crate::map::HashMap<String, Resource> {
     let mut out = crate::map::HashMap::default();
-    let Ok(main) = crate::js::meanwhile(|| Net { again, into, ..Net::default() }.fetch(url)) else { return out };
+    let Ok(main) = crate::js::meanwhile(|| Net { again, sender, into, ..Net::default() }.fetch(url)) else { return out };
     let mut wanted: Vec<(Url, &'static str)> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
@@ -644,10 +645,13 @@ impl Net {
         !self.opaque && self.page.as_ref().is_some_and(|p| p.origin() == url.origin())
     }
 
-    /// Is a request one that another site's page makes? In a frame of another site's page, each is.
+    /// Is a request one that another site's page makes, or has the user make? In a frame of another site's
+    /// page, each is. Where the servers asked on the way lead from and to does not count, as in Chrome.
     pub fn crosses(&self, url: &Url) -> bool {
         self.opaque
-            || self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url))
+            || self.page.as_ref().is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url))
+            // (In one of the browser's own pages, the history say, it is the user who goes somewhere.)
+            || self.sender.as_ref().is_some_and(|p| p.scheme() != "about" && !crate::cookies::same_site(p, url))
             || self.top.as_ref().is_some_and(|t| !crate::cookies::same_site(t, url))
     }
 
@@ -728,6 +732,8 @@ impl Net {
     fn once_unseen(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask, watch: &mut Option<crate::devtools::Watch>) -> Result<Resource, String> {
         let bare = ask.bare || (self.opaque && !ask.document) || ask.home.is_some_and(|h| h.origin() != url.origin());
         let (cross, part) = (self.crosses(url), self.among(url));
+        // The user is taken there, and sees in the address whose page it is.
+        let gone = ask.document && self.top.is_none();
         let cacheable = method == "GET" && body.is_none() && !ask.headers.iter().any(|h| !harmless(h) || h.0.eq_ignore_ascii_case("range"));
         let key = format!("{}{} {} {}", self.top.as_ref().map(|t| crate::cookies::site(t) + " / ").unwrap_or_default(), self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
         let mut known = if cacheable { crate::cache::get(&key) } else { None };
@@ -763,11 +769,12 @@ impl Net {
             req = req.set("Origin", o);
         }
         // Unless the page says otherwise: the whole address to its own origin, and to others only where it is from.
-        if let Some(from) = self.page.as_ref().and_then(|p| self.refer.told(p, url)) {
+        // The document of a frame may have been asked for by another page than the one around it.
+        if let Some(from) = self.page.as_ref().and_then(|p| self.refer.told(self.sender.as_ref().unwrap_or(p), url)) {
             req = req.set("Referer", &from);
         }
         if !bare {
-            let cookies = crate::cookies::header_in(url, cross, ask.document && method == "GET" && self.top.is_none(), part.as_deref());
+            let cookies = crate::cookies::header_in(url, cross, gone && matches!(method, "GET" | "HEAD"), part.as_deref());
             if !cookies.is_empty() {
                 req = req.set("Cookie", &cookies);
             }
@@ -788,7 +795,7 @@ impl Net {
             if n == "set-cookie" {
                 watch.iter_mut().for_each(|w| all.iter().for_each(|v| w.hears(n, v)));
                 if !bare {
-                    all.iter().for_each(|v| crate::cookies::set_in(url, v, cross, part.as_deref()));
+                    all.iter().for_each(|v| crate::cookies::set_in(url, v, cross && !gone, part.as_deref()));
                 }
             } else {
                 headers.push((n.clone(), all.join(", ")));

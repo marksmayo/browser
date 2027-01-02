@@ -17,6 +17,8 @@ mod tests;
 mod boxed_tests;
 #[cfg(test)]
 mod ways_tests;
+#[cfg(test)]
+mod led_tests;
 
 /// What a frame shows.
 pub struct Shown {

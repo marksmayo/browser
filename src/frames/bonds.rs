@@ -82,7 +82,7 @@ pub(crate) fn permits(ctx: &Vm, feature: &str) -> bool {
 
 thread_local!(static SENT: RefCell<Vec<(Url, Along)>> = const { RefCell::new(Vec::new()) });
 
-/// What a form sends into another window, until that goes there.
+/// Who sends another window somewhere, and what a form sends along, until that goes there.
 pub(super) fn posted(url: &Url) -> Option<Along> {
     SENT.with(|s| {
         let mut s = s.borrow_mut();

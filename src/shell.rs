@@ -694,6 +694,7 @@ impl App {
             Act::About => self.open("about:swish"),
             Act::OpenLink => {
                 if let Some(url) = self.spot.link.take() {
+                    self.led_aside(&url);
                     self.tabs.push(Tab::new(&self.wake));
                     self.load_tab(self.tabs.len() - 1, url, true);
                 }

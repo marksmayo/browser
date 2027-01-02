@@ -295,6 +295,13 @@ impl App {
         }
     }
 
+    /// A tab is about to be opened for what the menu was opened at: the page or the frame that it is in led there.
+    pub(super) fn led_aside(&self, url: &Url) {
+        let nobody = || Url::parse("data:,").ok();
+        let from = if self.spot.framed { self.spot.frame.clone().or_else(nobody) } else { self.tabs[self.active].url.clone() };
+        from.into_iter().for_each(|f| crate::apart::opens(url, f));
+    }
+
     /// Open an address in a tab beside the one on show, or in the browser if this is the window of an app.
     fn open_aside(&mut self, url: Url) {
         if self.app.is_some() {
@@ -341,11 +348,13 @@ impl App {
         match act {
             Act::OpenPicture => {
                 if let Some(url) = self.spot.picture.take() {
+                    self.led_aside(&url);
                     self.open_aside(url);
                 }
             }
             Act::OpenFrame => {
-                if let Some(url) = self.spot.frame.take() {
+                if let Some(url) = self.spot.frame.clone() {
+                    self.led_aside(&url);
                     self.open_aside(url);
                 }
             }

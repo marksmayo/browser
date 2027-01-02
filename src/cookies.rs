@@ -353,7 +353,8 @@ fn parse(url: &Url, text: &str) -> Option<Cookie> {
     Some(c)
 }
 
-/// Take a `Set-Cookie` header from a response. `cross` if another site's page asked for it.
+/// Take a `Set-Cookie` header from a response. `cross` if another site's page asked for it, other than
+/// by sending the user there.
 pub fn set(url: &Url, text: &str, cross: bool) {
     set_in(url, text, cross, None);
 }
@@ -405,7 +406,7 @@ fn list(url: &Url, part: Option<&str>, take: impl Fn(&Cookie) -> bool) -> String
 }
 
 /// The `Cookie` header for a request. `cross` if another site's page makes it, and `safe` if it
-/// only takes the user to a page.
+/// only takes the user to a page: then all but the strict ones go along.
 pub fn header(url: &Url, cross: bool, safe: bool) -> String {
     header_in(url, cross, safe, None)
 }

@@ -71,7 +71,7 @@ pub fn run(list: &str, shots: Option<&str>, size: (u32, u32)) {
         hops = 0;
         loop {
             if matches!(url.scheme(), "http" | "https") {
-                net.warm = crate::net::prefetch(&url, false, crate::downloads::instead(&url, &net, None));
+                net.warm = crate::net::prefetch(&url, false, net.sender.clone(), crate::downloads::instead(&url, &net, None));
             }
             page = Page::load_live(&url, &mut net, &mut fonts, vw, vh);
             net.warm.clear();
@@ -87,6 +87,7 @@ pub fn run(list: &str, shots: Option<&str>, size: (u32, u32)) {
             match page.pending_nav.take() {
                 Some((next, _)) if hops < 5 && next != url => {
                     hops += 1;
+                    net.sender = Some(crate::apart::blame(&next).unwrap_or_else(|| crate::apart::asker(&page.url)));
                     url = next;
                 }
                 _ => break,
