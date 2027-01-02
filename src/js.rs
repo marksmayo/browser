@@ -2829,7 +2829,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             Some(crate::loads::Arrival::Socket(id, what)) => {
                 use crate::socket::Said;
                 let (kind, data, more, clean) = match what {
-                    Said::Open(p) => ("open", s(&p, ctx), NULL, true),
+                    Said::Open(p, ext) => ("open", s(&p, ctx), s(&ext, ctx), true),
                     Said::Text(t) => ("text", s(&t, ctx), NULL, true),
                     Said::Bytes(b) => ("bytes", byte_string(&b, ctx), NULL, true),
                     Said::Closed(code, why, clean) => ("close", Value::from(code as i32), s(&why, ctx), clean),
