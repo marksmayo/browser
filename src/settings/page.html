@@ -1,0 +1,37 @@
+<style>
+:root{color-scheme:light dark;--back:#f8f7f3;--card:#fff;--ink:#1b1d26;--soft:#55565e;--faint:#dddad2;--edge:#8a877e;--over:#ebe9e3;--go:#b8431a;--on:#fff;--off:#77787f;--bad:#a3201a;--tint:#fdebd9}
+@media (prefers-color-scheme:dark){:root{--back:#16181f;--card:#20232c;--ink:#eceae4;--soft:#b3b3ba;--faint:#363a46;--edge:#858896;--over:#2c303b;--go:#ff8a5c;--on:#16181f;--off:#858896;--bad:#ff9d92;--tint:#3b2a20}}
+*{box-sizing:border-box}html{min-height:100%;background:var(--back)}
+body{font-family:sans-serif;margin:0 auto;max-width:860px;min-height:100vh;padding:30px 24px 60px;color:var(--ink);background:var(--back);font-size:14px;line-height:1.45}
+h1{font-size:28px;margin:0;flex:1}h2{font-size:16px;margin:26px 0 10px}a{color:var(--go)}
+.top{display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap;margin-bottom:14px}
+input,select,button,.b{font:inherit;padding:7px 10px;border:1px solid var(--edge);border-radius:7px;background:var(--card);color:var(--ink);max-width:100%}
+button,.b{font-size:13px;padding:7px 13px;cursor:pointer;text-decoration:none;display:inline-block}button:hover,.b:hover{background:var(--over)}
+button.go{background:var(--go);border-color:var(--go);color:var(--on)}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#q{width:280px}
+#said{min-height:20px;margin:0;color:var(--soft)}#said.bad,.why{color:var(--bad);font-weight:bold}
+.card{background:var(--card);border:1px solid var(--faint);border-radius:10px}
+.s{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:14px 18px;border-top:1px solid var(--faint)}.s.first{border-top:none}
+.t{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}.t b{display:block}.t p{margin:2px 0;color:var(--soft)}.t .note{color:var(--ink);font-weight:bold}
+.c{flex:0 1 auto;max-width:100%}.s.text .c{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:8px}.s.text input{flex:1 1 200px;min-width:0}
+.why{margin:0;flex:1 1 100%}
+.sw{position:relative;width:44px;height:24px;padding:0;border:none;border-radius:12px;background:var(--off)}.sw:hover{background:var(--off)}
+.sw i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:9px;background:var(--card)}
+.sw[aria-checked=true]{background:var(--go)}.sw[aria-checked=true] i{left:23px}
+:disabled{opacity:.55;cursor:default}
+.warn{background:var(--tint);border-radius:8px;padding:10px 14px;margin:0 0 10px}
+.none{text-align:center;padding:50px 20px;color:var(--soft)}
+.hide{display:none!important}
+#over{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(10,11,15,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.box{background:var(--card);border-radius:12px;padding:22px 24px;width:460px;max-width:100%;max-height:100%;overflow:auto}.box h2{margin:0}.row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:18px}
+</style>
+<div id=main>
+<div class=top><h1>Settings</h1><input id=q type=search aria-label="Search the settings" placeholder="Search the settings" autocomplete=off></div>
+<p id=private class="warn hide">This is a private window. An address that you set here holds until you close it, and is written nowhere. The other settings are kept, and hold for every window.</p>
+<p id=said role=status></p>
+<div id=list></div>
+<div id=none class="none hide">No setting is called that.</div>
+<p style="margin-top:30px"><button id=reset>Set everything back&hellip;</button></p>
+</div>
+<div id=over class=hide></div>

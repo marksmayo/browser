@@ -370,8 +370,7 @@ Done:
 | 4.2 | Menus: undo and redo, downloads | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads: progress, pausing, files over 64 MB, saving a page with all that it brings in, `Ctrl+S`, asking where for every file, opening the folder | M |
-| 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
-| 4.7 | A settings page | M |
+| 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold | S |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
 | 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |
 | 4.10 | Profiles | M |

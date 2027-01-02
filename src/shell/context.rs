@@ -52,8 +52,7 @@ impl Aside {
 
 /// The address of a search for some words.
 pub(super) fn search(words: &str) -> Url {
-    let q: String = url::form_urlencoded::byte_serialize(words.as_bytes()).collect();
-    Url::parse(&format!("https://html.duckduckgo.com/html/?q={q}")).unwrap()
+    crate::settings::search(words)
 }
 
 /// The ways there are to ask where to save a file called `name`, the best first. Each writes the path

@@ -50,6 +50,7 @@ const KEYS: &str = "<table>\
 <tr><td><b>Down</b> / <b>Tab</b> in the address<td>Go through the places offered; <b>Shift+Delete</b> forgets the one in hand\
 <tr><td><b>F9</b><td>Show only the article of the page, or the whole page again\
 <tr><td><b>F12</b><td>Developer tools: the console, the elements, the requests (<b>Ctrl+Shift+C</b> picks an element out of the page)\
+<tr><td><b>Ctrl+,</b><td>Settings\
 <tr><td><b>F1</b><td>Help\
 </table>";
 
@@ -71,7 +72,7 @@ pub fn help_page() -> String {
     let card = |png, name, what| format!("<div class=card><img src='{}' width=110 height=110 alt=''><h2>{name}</h2><p>{what}</p></div>", src(png));
     format!(
         "<!DOCTYPE html><title>Help</title>{LOOK}<h1 style='padding:34px 0 26px'>Help</h1><div class=cards>{}{}{}</div>{KEYS}\
-         <p class=with>Version {} &middot; <a href='about:extensions'>Extensions</a> &middot; <a href='https://github.com/marksmayo/browser'>Source and roadmap</a></p>",
+         <p class=with>Version {} &middot; <a href='about:settings'>Settings</a> &middot; <a href='about:extensions'>Extensions</a> &middot; <a href='https://github.com/marksmayo/browser'>Source and roadmap</a></p>",
         card(SWISH, "Swish", "The browser: windows, tabs and everything around the page"),
         card(GLISS, "Gliss", "The engine: parses, styles, lays out and paints pages"),
         card(BRIO, "Brio", "The JavaScript engine: compiles scripts to bytecode and runs them"),

@@ -205,10 +205,14 @@ pub static PROXY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// A file of certificates to trust besides the usual ones, given with `--ca-file`.
 pub static CA_FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// The go-between to use: what the command line named, or the environment as other programs read it.
+/// The go-between to use: what the command line named, what the user has set, or the environment as other programs read it.
 pub fn proxy() -> Option<String> {
-    let env = |k: &str| std::env::var(k).ok();
-    PROXY.get().cloned().or_else(|| ["SWISH_PROXY", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].iter().find_map(|k| env(k))).map(|p| p.trim().to_string()).filter(|p| !p.is_empty())
+    crate::settings::proxy().or_else(|| surroundings().map(|p| p.0)).map(|p| p.trim().to_string())
+}
+
+/// The go-between that the environment names for every program, and the variable that does.
+pub fn surroundings() -> Option<(String, &'static str)> {
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].into_iter().find_map(|k| std::env::var(k).ok().filter(|p| !p.trim().is_empty()).map(|p| (p, k)))
 }
 
 /// The certificates in a PEM file, each as the bytes between its BEGIN and END lines stand for.
@@ -257,8 +261,7 @@ fn unbase64(text: &str) -> Option<Vec<u8>> {
 /// `SWISH_CA_FILE` adds, for networks that put a certificate of their own in between.
 pub fn roots() -> rustls::RootCertStore {
     let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let file = CA_FILE.get().cloned().or_else(|| std::env::var("SWISH_CA_FILE").ok()).filter(|f| !f.trim().is_empty());
-    if let Some(file) = file {
+    if let Some(file) = crate::settings::certificates() {
         match std::fs::read_to_string(&file) {
             Ok(text) => {
                 let certs = pem_certificates(&text);
@@ -310,18 +313,39 @@ fn build_agent(proxy: Option<String>, plain: bool) -> ureq::Agent {
     b.build()
 }
 
+/// The connections that are secured, and the go-between and the file of certificates they were made with.
+#[derive(Default)]
+struct Secured {
+    with: (Option<String>, Option<String>),
+    through: Option<ureq::Agent>,
+    direct: Option<ureq::Agent>,
+}
+
+/// The secured connections to use, through the go-between or not. When the user has set another
+/// one, or other certificates, they are made afresh.
+fn secured(between: Option<String>, direct: bool) -> ureq::Agent {
+    static MADE: std::sync::Mutex<Option<Secured>> = std::sync::Mutex::new(None);
+    let with = (between, crate::settings::certificates());
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    let made = made.get_or_insert_default();
+    if made.with != with {
+        *made = Secured { with: with.clone(), ..Secured::default() };
+    }
+    let (place, through) = if direct { (&mut made.direct, None) } else { (&mut made.through, with.0) };
+    place.get_or_insert_with(|| build_agent(through, false)).clone()
+}
+
 /// The beginning of a request, over the connections every page and worker shares. These are made on
 /// first network use, so local pages pay no TLS set-up cost. Those to the machine itself never pass
 /// through a go-between.
 fn begin(url: &Url, method: &str) -> ureq::Request {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    static DIRECT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     static PLAIN: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    let between = proxy().filter(|_| !local(url));
+    let set = proxy();
+    let direct = set.is_none() || local(url);
     // A connection that is not secured is made as if it were, by a connector that secures nothing:
     // only so does it pass through our hands, to be broken off (see `halt`). A go-between has to
     // know which it is.
-    if let (None, "http", Some(host)) = (&between, url.scheme(), url.host_str()) {
+    if let (true, "http", Some(host)) = (direct, url.scheme(), url.host_str()) {
         let port = url.port_or_known_default().unwrap_or(80);
         let mut like = url.clone();
         if like.set_scheme("https").and_then(|_| like.set_port(Some(port)).map_err(drop)).is_ok() {
@@ -329,11 +353,7 @@ fn begin(url: &Url, method: &str) -> ureq::Request {
             return PLAIN.get_or_init(|| build_agent(None, true)).request(method, like.as_str()).set("Host", &named);
         }
     }
-    match between {
-        None if proxy().is_some() => DIRECT.get_or_init(|| build_agent(None, false)),
-        p => AGENT.get_or_init(|| build_agent(p, false)),
-    }
-    .request(method, url.as_str())
+    secured(set, direct).request(method, url.as_str())
 }
 
 /// What is said of a request that was broken off.

@@ -65,10 +65,11 @@ pub fn new_page(url: &Url) {
     ADDING.with(|a| *a.borrow_mut() = Adding::default());
 }
 
-/// Is this page not for that one to lead to? Only the browser's own pages link here; a web page
-/// that did would only be after having the user press something.
+/// Is this page, or that of the settings, not for that one to lead to? Only the browser's own pages
+/// link here; a web page that did would only be after having the user press something. (An empty
+/// page may be one that a web page has filled.)
 pub fn kept_from(from: Option<&Url>, to: &Url) -> bool {
-    to.scheme() == "about" && to.path() == "extensions" && from.is_none_or(|f| f.scheme() != "about")
+    to.scheme() == "about" && matches!(to.path(), "extensions" | "settings") && from.is_none_or(|f| f.scheme() != "about" || matches!(f.path(), "blank" | "srcdoc"))
 }
 
 /// Files were dropped on the page of this thread: if it is this one, they are packages to add.

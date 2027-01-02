@@ -3031,7 +3031,7 @@ fn the_menus_hold_what_can_be_done() {
         // (What opens a list beside the menu has a mark for that where the others name their keys.)
         assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
-    for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::Print, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
+    for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::Print, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Settings, Act::Help, Act::About] {
         assert!(all.contains(&want), "{want:?} is in no menu");
     }
     // What cannot be done is not to be chosen: nowhere to go back to, nothing to copy, a page at its own size.

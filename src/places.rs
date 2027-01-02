@@ -24,7 +24,7 @@ pub fn generation() -> u64 {
     GEN.load(Ordering::Relaxed)
 }
 
-fn touch() {
+pub(crate) fn touch() {
     GEN.fetch_add(1, Ordering::Relaxed);
     nudge();
 }

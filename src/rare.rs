@@ -443,10 +443,10 @@ impl Style {
         !self.rare.is_empty() && self.word(Prop::ContentVisibility) == "hidden"
     }
     /// Is it painted dark, as the browser's own sheet would have it dark if the page says it can be?
-    /// Chrome shows pages light unless the system asks for dark; `only dark` and `dark` alone are dark.
+    /// A page that can be either is as the user would have pages (`settings::dark`).
     pub fn dark(&self) -> bool {
         let words = self.word(Prop::ColorScheme);
-        !words.is_empty() && words.split(' ').any(|w| w.eq_ignore_ascii_case("dark")) && !words.split(' ').any(|w| w.eq_ignore_ascii_case("light"))
+        !words.is_empty() && words.split(' ').any(|w| w.eq_ignore_ascii_case("dark")) && (!words.split(' ').any(|w| w.eq_ignore_ascii_case("light")) || crate::settings::dark())
     }
 }
 

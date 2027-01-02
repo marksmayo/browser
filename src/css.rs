@@ -3686,7 +3686,7 @@ fn media_feature(body: &[Tok]) -> Option<bool> {
                 _ => return None,
             };
             return Some(match base {
-                "prefers-color-scheme" => v == "light",
+                "prefers-color-scheme" => v == if crate::settings::dark() { "dark" } else { "light" },
                 "prefers-reduced-motion" => v == "no-preference",
                 "hover" | "any-hover" => v == "hover",
                 "pointer" | "any-pointer" => v == "fine",

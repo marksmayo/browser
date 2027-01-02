@@ -69,6 +69,7 @@ mod dev;
 mod dialogs;
 mod findbar;
 mod omnibox;
+mod prefs;
 mod session;
 mod stop;
 
@@ -214,7 +215,7 @@ impl Tab {
 
     fn on(remote: Remote) -> Tab {
         Tab { remote, loading: None, filling: false, ended: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, sought: String::new(), found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, would_listen: None, listening: false, dialog: None, trail: Default::default() }
+            zoom: crate::settings::zoom(), history: Vec::new(), hist_pos: 0, find: None, sought: String::new(), found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, would_listen: None, listening: false, dialog: None, trail: Default::default() }
     }
 }
 
@@ -278,6 +279,8 @@ struct App {
     places: bar::Places,
     /// The window written down as it changes, and brought back.
     session: session::Session,
+    /// The settings as this window last saw them.
+    prefs: prefs::Prefs,
     /// The app whose window this is.
     app: Option<crate::apps::App>,
     /// The user is being asked whether to keep a site as an app.
@@ -397,7 +400,7 @@ impl App {
     /// Zoom the page in (`by` > 0), out, or back to its own size (0).
     fn zoom(&mut self, by: i32) {
         let tab = self.tab();
-        tab.zoom = menu::zoomed(tab.zoom, by);
+        tab.zoom = if by == 0 { crate::settings::zoom() } else { menu::zoomed(tab.zoom, by) };
         self.send_view(self.active);
         self.redraw();
     }
@@ -683,6 +686,7 @@ impl App {
             Act::MarksBar | Act::MarkAll | Act::Reopen | Act::Port | Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => self.places_run(act),
             Act::Continue => self.session_choose(),
             Act::Extensions => self.open(crate::ext::page::ADDRESS),
+            Act::Settings => self.open(crate::settings::page::ADDRESS),
             Act::Help => self.open("about:help"),
             Act::About => self.open("about:swish"),
             Act::OpenLink => {
@@ -963,7 +967,7 @@ impl App {
                 self.tabs[i].listening = on;
                 self.redraw();
             }
-            // No web page leads to where extensions are managed.
+            // No web page leads to where extensions are managed, or to the settings.
             Note::OpenTab(url) | Note::Navigate(url) if crate::ext::page::kept_from(self.tabs[i].url.as_ref(), &url) => {}
             Note::OpenTab(url) if self.app.is_some() => self.in_browser(&url),
             Note::OpenTab(url) => {
@@ -1885,6 +1889,7 @@ impl App {
             Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("p") => quit |= self.run(Act::NewPrivate),
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => quit |= self.run(Act::Mark),
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => quit |= self.run(Act::History),
+            Key::Character(c) if ctrl && c == "," => quit |= self.run(Act::Settings),
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("j") => self.open("about:downloads"),
             Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("o") => quit |= self.run(Act::Bookmarks),
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("o") => quit |= self.run(Act::OpenFile),
@@ -1984,6 +1989,7 @@ impl ApplicationHandler for App {
         self.read_notes();
         self.files_chosen();
         self.places_tick();
+        self.settings_tick();
         let due = self.session_tick();
         let held = self.files_tick();
         let blink = self.blink();
@@ -2106,6 +2112,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         focused: true,
         places: bar::Places::new(),
         session: session::Session::new(),
+        prefs: prefs::Prefs::now(),
         app: crate::apps::open().cloned(),
         asking: None,
         #[cfg(test)]
@@ -3287,6 +3294,8 @@ mod tests {
     include!("shell/session_tests.rs");
     // Stopping a load.
     include!("shell/stop_tests.rs");
+    // What the window does when a setting changes.
+    include!("shell/prefs_tests.rs");
     // What pages ask with `alert`, `confirm` and `prompt`.
     include!("shell/dialog_tests.rs");
     // The menu for a place on the page.
