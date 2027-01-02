@@ -39,10 +39,10 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 189,350](https://img.shields.io/badge/lines%20of%20code-189%2C350-informational)](https://github.com/marksmayo/browser)
-[![Rust: 169,735](https://img.shields.io/badge/Rust-169%2C735-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 16,345](https://img.shields.io/badge/JavaScript-16%2C345-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,905](https://img.shields.io/badge/Python-2%2C905-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![lines of code: 193,144](https://img.shields.io/badge/lines%20of%20code-193%2C144-informational)](https://github.com/marksmayo/browser)
+[![Rust: 173,338](https://img.shields.io/badge/Rust-173%2C338-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 16,372](https://img.shields.io/badge/JavaScript-16%2C372-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 3,069](https://img.shields.io/badge/Python-3%2C069-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 362](https://img.shields.io/badge/YAML-362-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
@@ -247,7 +247,7 @@ The 39 features that Swish and at least one other browser have in full are not e
 | WebRTC | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: data channels, tried against Chrome: text and binary, ordered or not, over IPv4 with STUN; no camera, microphone or calls, no TURN relays |
 | WebGPU |  | 🥇 | 🥈 | 🥇 | 🥇 | 🥇 | Firefox: shipped on some platforms only |
 | Web Audio | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Built-in PDF viewer | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms are filled in, saved with the file and printed; scripts in a file are never run, so fields that are worked out by them stay as they are, and no form is sent |
+| Built-in PDF viewer | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; colours follow the profiles in the file; forms are filled in, saved with the file and printed, but one that is XFA only is said to need another program; scripts in a file are never run, so fields that are worked out by them stay as they are, and no form is sent |
 | **Networking** | | | | | | | |
 | HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Device APIs (WebUSB, Web Serial, Web Bluetooth) |  | 🥇 |  | 🥇 |  | 🥇 | Firefox and Safari do not implement these |
