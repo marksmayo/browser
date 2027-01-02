@@ -1614,9 +1614,14 @@ pub(crate) mod tests {
         assert_eq!((spot.id, spot.at), (6, Some((100.0, 55.0))));
         // What is done about the place is done by the page there.
         let (tx, rx) = channel();
-        let save = Cmd::Save(crate::interact::aside::Want::Link, Box::new(move |got| tx.send(got.map(|g| g.bytes)).unwrap()));
+        let save = Cmd::Save(crate::interact::aside::Want::Link, Box::new(move |got| tx.send(got.map(|g| g.job)).unwrap()));
         assert!(hand_on(save).is_none());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap(), b"kept");
+        // It is on its way when the answer comes, and goes where the user says.
+        let job = rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap().expect("a file on its way");
+        let to = std::env::temp_dir().join(format!("swish-far-{}", crate::hoard::random_name()));
+        job.put(crate::downloads::Place::At(to.clone()));
+        assert_eq!((job.wait().path, std::fs::read(&to).unwrap()), (to.clone(), b"kept".to_vec()));
+        std::fs::remove_file(to).unwrap();
         let before = asked.load(Ordering::Relaxed);
         assert!(hand_on(Cmd::ReloadFrame).is_none());
         assert!(p.until(|p| p.title() == "load|20,60|load"), "{}", p.title());

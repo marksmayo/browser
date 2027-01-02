@@ -36,6 +36,7 @@ const NONE: &str = "o=null ls!SecurityError ss!SecurityError ck!SecurityError sc
 
 #[test]
 fn what_is_held_apart_from_its_origin_is_of_none() {
+    let _alone = crate::cookies::alone();
     let url = serve(|_, path| {
         let (path, more) = path.split_once('?').unwrap_or((path, ""));
         let tries = format!("<!DOCTYPE html><script>window.N='{more}'</script>{TRY}");
@@ -64,6 +65,7 @@ function st(){{return log.sort().join('\\n')}}", TRY.replace("</script>", "<\\/s
 
 #[test]
 fn what_has_no_origin_asks_as_nobody_and_is_told_nothing() {
+    let _alone = crate::cookies::alone();
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let note = seen.clone();
     let url = serve(move |head, path| {
@@ -241,6 +243,7 @@ if(parent!==self){addEventListener('message',e=>parent.postMessage(e.data,'*'));
 
 #[test]
 fn what_a_frame_keeps_is_kept_apart_by_the_page_it_is_in() {
+    let _alone = crate::cookies::alone();
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let note = seen.clone();
     let url = serve(move |head, path| match path.split('?').next().unwrap() {

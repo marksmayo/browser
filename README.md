@@ -21,7 +21,7 @@
 [![WPT WebRTC: #2, 263 (best: 265)](https://img.shields.io/badge/WPT%20WebRTC-%232%2C%20263%20%28best%3A%20265%29-yellowgreen)](#rank-wpt-webrtc)
 [![WPT CSP: #1, 15 (best: 15)](https://img.shields.io/badge/WPT%20CSP-%231%2C%2015%20%28best%3A%2015%29-brightgreen)](#rank-wpt-csp)
 [![WPT IndexedDB: #6, 172 (best: 173)](https://img.shields.io/badge/WPT%20IndexedDB-%236%2C%20172%20%28best%3A%20173%29-yellowgreen)](#rank-wpt-idb)
-[![BrowserAudit: #6, 362 (best: 402)](https://img.shields.io/badge/BrowserAudit-%236%2C%20362%20%28best%3A%20402%29-yellowgreen)](#rank-browseraudit)
+[![BrowserAudit: #6, 356 (best: 402)](https://img.shields.io/badge/BrowserAudit-%236%2C%20356%20%28best%3A%20402%29-yellowgreen)](#rank-browseraudit)
 [![badssl.com: does not finish yet](https://img.shields.io/badge/badssl.com-does%20not%20finish%20yet-lightgrey)](#rank-badssl)
 [![Speedometer 3.1: does not finish yet](https://img.shields.io/badge/Speedometer%203.1-does%20not%20finish%20yet-lightgrey)](#rank-speedometer)
 [![MotionMark 1.3.2: does not finish yet](https://img.shields.io/badge/MotionMark%201.3.2-does%20not%20finish%20yet-lightgrey)](#rank-motionmark)
@@ -29,19 +29,19 @@
 **Brio**, the JavaScript engine<br>
 [![Brio: from scratch](https://img.shields.io/badge/Brio-from%20scratch-f2664f)](#brio-among-the-javascript-engines)
 [![JetStream 3: does not finish yet](https://img.shields.io/badge/JetStream%203-does%20not%20finish%20yet-lightgrey)](#rank-jetstream)
-[![Octane 2.0: #5, 5,390 (best: 65,334)](https://img.shields.io/badge/Octane%202.0-%235%2C%205%2C390%20%28best%3A%2065%2C334%29-orange)](#rank-octane)
+[![Octane 2.0: #5, 4,339 (best: 49,386)](https://img.shields.io/badge/Octane%202.0-%235%2C%204%2C339%20%28best%3A%2049%2C386%29-orange)](#rank-octane)
 [![Kraken 1.1: does not finish yet](https://img.shields.io/badge/Kraken%201.1-does%20not%20finish%20yet-lightgrey)](#rank-kraken)
-[![ARES-6: #5, 56.71 ms (best: 8.27 ms)](https://img.shields.io/badge/ARES--6-%235%2C%2056.71%20ms%20%28best%3A%208.27%20ms%29-orange)](#rank-ares6)
+[![ARES-6: #5, 86.9 ms (best: 12 ms)](https://img.shields.io/badge/ARES--6-%235%2C%2086.9%20ms%20%28best%3A%2012%20ms%29-orange)](#rank-ares6)
 [![ECMA-262: #5, 96.55% (best: 99.67%)](https://img.shields.io/badge/ECMA--262-%235%2C%2096.55%25%20%28best%3A%2099.67%25%29-yellowgreen)](#rank-es262)
 [![ES.Next: #5, 30.47% (best: 56.59%)](https://img.shields.io/badge/ES.Next-%235%2C%2030.47%25%20%28best%3A%2056.59%25%29-yellow)](#rank-esnext)
-[![JS engines zoo: #7, 4,214 (best: 47,285)](https://img.shields.io/badge/JS%20engines%20zoo-%237%2C%204%2C214%20%28best%3A%2047%2C285%29-orange)](#brio-among-the-javascript-engines)
+[![JS engines zoo: #7, 4,149 (best: 47,285)](https://img.shields.io/badge/JS%20engines%20zoo-%237%2C%204%2C149%20%28best%3A%2047%2C285%29-orange)](#brio-among-the-javascript-engines)
 [![ES1 to ES5: 100%](https://img.shields.io/badge/ES1%20to%20ES5-100%25-brightgreen)](#brio-among-the-javascript-engines)
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 177,804](https://img.shields.io/badge/lines%20of%20code-177%2C804-informational)](https://github.com/marksmayo/browser)
-[![Rust: 160,004](https://img.shields.io/badge/Rust-160%2C004-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 14,530](https://img.shields.io/badge/JavaScript-14%2C530-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 188,097](https://img.shields.io/badge/lines%20of%20code-188%2C097-informational)](https://github.com/marksmayo/browser)
+[![Rust: 168,594](https://img.shields.io/badge/Rust-168%2C594-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 16,233](https://img.shields.io/badge/JavaScript-16%2C233-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,905](https://img.shields.io/badge/Python-2%2C905-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 362](https://img.shields.io/badge/YAML-362-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -60,28 +60,28 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Safari, 42 gold of 53; 2. Opera, 45 gold of 76; 3. Chrome, 49 gold of 92; 4. Edge, 43 gold of 92; 5. Firefox, 40 gold of 92; 6. Swish, 35 gold of 92" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Safari, 41 gold of 52; 2. Opera, 46 gold of 75; 3. Chrome, 45 gold of 91; 4. Edge, 42 gold of 91; 5. Firefox, 39 gold of 91; 6. Swish, 35 gold of 91" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | Score | 🥇 Gold | 🥈 Silver | 🥉 Bronze | No medal | Events |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **79%** | 42 | 2 | 0 | 9 | 53 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **59%** | 45 | 9 | 5 | 17 | 76 |
-| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **53%** | 49 | 35 | 4 | 4 | 92 |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **47%** | 43 | 4 | 10 | 35 | 92 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **43%** | 40 | 10 | 28 | 14 | 92 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 28 | 2 | 27 | 92 |
+| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **79%** | 41 | 2 | 0 | 9 | 52 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **61%** | 46 | 6 | 6 | 17 | 75 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **49%** | 45 | 37 | 5 | 4 | 91 |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **46%** | 42 | 6 | 10 | 33 | 91 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **43%** | 39 | 10 | 27 | 15 | 91 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 27 | 2 | 27 | 91 |
 
 The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and is not measured for speed and memory beside the rest, nor is Opera for speed. Where the medals come from (🥇 / 🥈 / 🥉):
 
 | Events | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Speed | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 15 / 0 | 0 / 0 / 0 | 0 / 0 / 14 | 15 / 0 / 0 |
-| Memory | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 12 / 2 | 0 / 0 / 0 | 0 / 2 / 12 | 14 / 0 / 0 |
+| Speed | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 14 / 1 | 0 / 1 / 1 | 0 / 0 / 13 | 15 / 0 / 0 |
+| Memory | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 12 | 14 / 0 / 0 |
 | Footprint | 0 / 0 / 0 | 0 / 0 / 2 | 0 / 2 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
-| Popular sites | 2 / 0 / 0 | 0 / 1 / 1 | 1 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
-| Conformance | 4 / 1 / 0 | 9 / 7 / 1 | 11 / 5 / 2 | 6 / 3 / 9 | 6 / 1 / 0 | 2 / 1 / 0 |
-| Features | 36 / 1 / 0 | 36 / 1 / 0 | 37 / 1 / 0 | 37 / 1 / 0 | 34 / 3 / 0 | 0 / 27 / 0 |
-| **All events** | **42 / 2 / 0** | **45 / 9 / 5** | **49 / 35 / 4** | **43 / 4 / 10** | **40 / 10 / 28** | **35 / 28 / 2** |
+| Popular sites | 2 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
+| Conformance | 4 / 1 / 0 | 10 / 5 / 3 | 9 / 6 / 3 | 6 / 4 / 8 | 6 / 2 / 0 | 2 / 1 / 0 |
+| Features | 35 / 1 / 0 | 35 / 1 / 0 | 36 / 1 / 0 | 36 / 1 / 0 | 33 / 3 / 0 | 0 / 26 / 0 |
+| **All events** | **41 / 2 / 0** | **46 / 6 / 6** | **45 / 37 / 5** | **42 / 6 / 10** | **39 / 10 / 27** | **35 / 27 / 2** |
 
 ### Measured events
 
@@ -90,59 +90,59 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
 |---|---:|---:|---:|---:|---:|---:|
 | **Speed** | | | | | | |
-| Start-up: launch to a window on the screen | 🥇 184 ms | 🥈 554 ms | 1679 ms | 692 ms | 3980 ms | 🥉 574 ms |
-| Launch to pixels: blank page | 🥇 18 ms | 🥈 1043 ms | 🥉 1520 ms | 1776 ms | 10006 ms† | 1323 ms† |
-| Launch to pixels: long article | 🥇 42 ms | 🥈 1120 ms | 🥉 1506 ms | 1762 ms | 9888 ms† | 1410 ms† |
-| Launch to pixels: 1,500-row table | 🥇 76 ms | 🥈 1158 ms | 🥉 1171 ms | 2100 ms | 10690 ms† | 1384 ms† |
-| Launch to pixels: 600 floats | 🥇 26 ms | 🥈 1029 ms | 🥉 1438 ms | 1838 ms | 10534 ms† | 1179 ms† |
-| Launch to pixels: deeply nested boxes | 🥇 30 ms | 🥈 1038 ms | 🥉 1497 ms | 1744 ms | 9630 ms† | 1517 ms† |
-| Launch to pixels: 55,000-node document | 🥇 116 ms | 🥈 1304 ms | 🥉 1862 ms | 1940 ms | 10433 ms† | 1373 ms† |
-| Launch to pixels: 3,000 rows built by JavaScript | 🥇 142 ms | 🥈 1075 ms | 🥉 1474 ms | 1651 ms | 10029 ms† | 1296 ms† |
-| Launch to pixels: 1,500 style rules on 4,000 elements | 🥇 136 ms | 🥈 1234 ms | 🥉 1625 ms | 1759 ms | 10599 ms† | 1347 ms† |
-| Launch to pixels: 1,500 overlapping positioned boxes | 🥇 29 ms | 🥈 1147 ms | 🥉 1597 ms | 1737 ms | 9886 ms† | 1185 ms† |
-| Launch to pixels: 18,000 inline spans and links | 🥇 103 ms | 🥈 1188 ms | 🥉 1526 ms | 1716 ms | 9949 ms† | 1429 ms† |
-| Launch to pixels: 200 PNG images | 🥇 38 ms | 🥈 1037 ms | 🥉 1439 ms | 1803 ms | 9974 ms† | 1134 ms† |
-| Launch to pixels: 1,200 form controls | 🥇 31 ms | 🥈 1030 ms | 🥉 1498 ms | 1814 ms | 10326 ms† | 1292 ms† |
-| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | 🥇 104 ms | 🥈 1118 ms | 🥉 1400 ms | 1817 ms | 10188 ms† | 1103 ms† |
-| Launch to pixels: DOM queries and updates from JavaScript | 🥇 152 ms | 🥈 1207 ms | 🥉 1428 ms | 2053 ms | 10376 ms† | 1449 ms† |
+| Start-up: launch to a window on the screen | 🥇 191 ms | 🥉 581 ms | 1863 ms | 🥈 572 ms | 3980 ms | 628 ms |
+| Launch to pixels: blank page | 🥇 20 ms | 🥈 1058 ms | 🥉 1597 ms | 1803 ms | 10006 ms† | 1290 ms† |
+| Launch to pixels: long article | 🥇 44 ms | 🥈 1173 ms | 🥉 1600 ms | 1893 ms | 9888 ms† | 1444 ms† |
+| Launch to pixels: 1,500-row table | 🥇 90 ms | 🥈 1247 ms | 🥉 1400 ms | 2219 ms | 10690 ms† | 1476 ms† |
+| Launch to pixels: 600 floats | 🥇 30 ms | 🥈 1129 ms | 🥉 1673 ms | 1958 ms | 10534 ms† | 1202 ms† |
+| Launch to pixels: deeply nested boxes | 🥇 32 ms | 🥈 1053 ms | 🥉 1608 ms | 1837 ms | 9630 ms† | 1527 ms† |
+| Launch to pixels: 55,000-node document | 🥇 143 ms | 🥈 1369 ms | 🥉 1876 ms | 2120 ms | 10433 ms† | 1455 ms† |
+| Launch to pixels: 3,000 rows built by JavaScript | 🥇 162 ms | 🥈 1121 ms | 1784 ms | 🥉 1697 ms | 10029 ms† | 1357 ms† |
+| Launch to pixels: 1,500 style rules on 4,000 elements | 🥇 154 ms | 🥈 1213 ms | 🥉 1744 ms | 1875 ms | 10599 ms† | 1412 ms† |
+| Launch to pixels: 1,500 overlapping positioned boxes | 🥇 32 ms | 🥈 1192 ms | 🥉 1437 ms | 1710 ms | 9886 ms† | 1275 ms† |
+| Launch to pixels: 18,000 inline spans and links | 🥇 129 ms | 🥈 1294 ms | 🥉 1646 ms | 1867 ms | 9949 ms† | 1589 ms† |
+| Launch to pixels: 200 PNG images | 🥇 42 ms | 🥈 1080 ms | 🥉 1468 ms | 1786 ms | 9974 ms† | 1212 ms† |
+| Launch to pixels: 1,200 form controls | 🥇 36 ms | 🥈 1081 ms | 🥉 1477 ms | 1890 ms | 10326 ms† | 1281 ms† |
+| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | 🥇 114 ms | 🥈 1135 ms | 🥉 1615 ms | 1883 ms | 10188 ms† | 1134 ms† |
+| Launch to pixels: DOM queries and updates from JavaScript | 🥇 164 ms | 🥈 1200 ms | 🥉 1652 ms | 2078 ms | 10376 ms† | 1526 ms† |
 | **Memory** | | | | | | |
-| Peak memory: blank page | 🥇 8 MB | 🥈 165 MB | 🥉 208 MB | 241 MB | not measured | 223 MB |
-| Peak memory: long article | 🥇 25 MB | 🥈 185 MB | 🥉 218 MB | 266 MB | not measured | 233 MB |
-| Peak memory: 1,500-row table | 🥇 53 MB | 🥉 286 MB | 🥈 236 MB | 380 MB | not measured | 299 MB |
-| Peak memory: 600 floats | 🥇 21 MB | 🥈 180 MB | 🥉 220 MB | 258 MB | not measured | 230 MB |
-| Peak memory: deeply nested boxes | 🥇 21 MB | 🥈 179 MB | 🥉 215 MB | 262 MB | not measured | 223 MB |
-| Peak memory: 55,000-node document | 🥇 108 MB | 🥉 267 MB | 🥈 262 MB | 342 MB | not measured | 276 MB |
-| Peak memory: 3,000 rows built by JavaScript | 🥇 74 MB | 🥈 216 MB | 🥉 234 MB | 303 MB | not measured | 259 MB |
-| Peak memory: 1,500 style rules on 4,000 elements | 🥇 59 MB | 🥈 222 MB | 🥉 231 MB | 303 MB | not measured | 252 MB |
-| Peak memory: 1,500 overlapping positioned boxes | 🥇 18 MB | 🥈 186 MB | 🥉 196 MB | 260 MB | not measured | 235 MB |
-| Peak memory: 18,000 inline spans and links | 🥇 89 MB | 🥈 233 MB | 🥉 237 MB | 307 MB | not measured | 267 MB |
-| Peak memory: 200 PNG images | 🥇 18 MB | 🥈 179 MB | 🥉 203 MB | 261 MB | not measured | 233 MB |
-| Peak memory: 1,200 form controls | 🥇 25 MB | 🥈 189 MB | 🥉 225 MB | 268 MB | not measured | 246 MB |
-| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 36 MB | 🥈 172 MB | 🥉 208 MB | 255 MB | not measured | 231 MB |
-| Peak memory: DOM queries and updates from JavaScript | 🥇 47 MB | 🥈 194 MB | 🥉 234 MB | 274 MB | not measured | 236 MB |
+| Peak memory: blank page | 🥇 11 MB | 🥈 167 MB | 🥉 195 MB | 238 MB | not measured | 223 MB |
+| Peak memory: long article | 🥇 26 MB | 🥈 187 MB | 🥉 208 MB | 267 MB | not measured | 233 MB |
+| Peak memory: 1,500-row table | 🥇 53 MB | 🥉 279 MB | 🥈 232 MB | 376 MB | not measured | 302 MB |
+| Peak memory: 600 floats | 🥇 20 MB | 🥈 178 MB | 230 MB | 252 MB | not measured | 🥉 226 MB |
+| Peak memory: deeply nested boxes | 🥇 20 MB | 🥈 180 MB | 🥉 201 MB | 260 MB | not measured | 228 MB |
+| Peak memory: 55,000-node document | 🥇 109 MB | 🥈 243 MB | 🥉 267 MB | 331 MB | not measured | 275 MB |
+| Peak memory: 3,000 rows built by JavaScript | 🥇 73 MB | 🥈 213 MB | 🥉 229 MB | 290 MB | not measured | 258 MB |
+| Peak memory: 1,500 style rules on 4,000 elements | 🥇 59 MB | 🥈 214 MB | 🥉 228 MB | 298 MB | not measured | 252 MB |
+| Peak memory: 1,500 overlapping positioned boxes | 🥇 20 MB | 🥈 180 MB | 🥉 223 MB | 265 MB | not measured | 235 MB |
+| Peak memory: 18,000 inline spans and links | 🥇 88 MB | 🥈 225 MB | 🥉 238 MB | 309 MB | not measured | 267 MB |
+| Peak memory: 200 PNG images | 🥇 17 MB | 🥈 180 MB | 🥉 208 MB | 256 MB | not measured | 228 MB |
+| Peak memory: 1,200 form controls | 🥇 24 MB | 🥈 189 MB | 🥉 222 MB | 263 MB | not measured | 246 MB |
+| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 39 MB | 🥈 173 MB | 🥉 197 MB | 251 MB | not measured | 233 MB |
+| Peak memory: DOM queries and updates from JavaScript | 🥇 47 MB | 🥈 189 MB | 🥉 230 MB | 267 MB | not measured | 237 MB |
 | **Footprint** | | | | | | |
-| Install size | 🥇 20.4 MB | 578.8 MB | 🥈 401.7 MB | 938.0 MB | not measured | 🥉 479.0 MB |
-| Processes started to show one page | 🥇 1 | 13 | 🥈 6 | 16 | 4† | 🥉 10 |
-| CPU time to show the 55,000-node document | 🥇 108 ms | 🥈 1853 ms | 🥉 2617 ms | 2824 ms | 74938 ms† | 2518 ms† |
-| Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 4.5 MB | 14.9 MB | 🥉 5.6 MB | 0.0 MB† | 7.4 MB† |
+| Install size | 🥇 20.4 MB | 579.4 MB | 🥈 401.7 MB | 938.0 MB | not measured | 🥉 479.0 MB |
+| Processes started to show one page | 🥇 1 | 12 | 🥈 6 | 15 | 4† | 🥉 10 |
+| CPU time to show the 55,000-node document | 🥇 150 ms | 🥈 1909 ms | 🥉 2983 ms | 3047 ms | 74938 ms† | 2695 ms† |
+| Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 3.2 MB | 15.3 MB | 🥉 5.6 MB | 0.0 MB† | 7.4 MB† |
 | **Popular sites** | | | | | | |
-| Sites loaded without an error (of the 100 most popular) | 🥉 77 | 68 | 🥈 82 | 70 | 🥇 100 | 69 |
-| Most sites in a row without an error | 🥉 16 | 8 | 🥈 30 | 8 | 🥇 100 | 🥉 16 |
-| Median time to load a site (66 that all of them loaded) | 1.8 s | 🥇 1.1 s | 🥉 1.2 s | 1.3 s | 0.0 s† | 🥈 1.2 s |
+| Sites loaded without an error (of the 100 most popular) | 🥉 78 | 68 | 🥈 85 | 69 | 🥇 100 | 70 |
+| Most sites in a row without an error | 🥉 20 | 13 | 🥈 26 | 13 | 🥇 100 | 13 |
+| Median time to load a site (66 that all of them loaded) | 2.0 s | 🥈 1.4 s | 🥉 1.6 s | 1.8 s | 0.0 s† | 🥇 1.3 s |
 | **Conformance** | | | | | | |
 | Acid3 score (out of 100) | 🥇 99 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 |
 | HTML5test score (out of 555) | 6th · 428 | 🥇 521 | 5th · 513 | 🥇 521 | 4th · 515 | 🥇 521 |
 | CSS3 Test (percent of CSS features recognised) | 6th · 47% | 🥇 73% | 4th · 68% | 🥇 73% | 4th · 68% | 🥇 73% |
 | Web Platform Tests: DOM subset (subtests passed) | 6th · 12039 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 |
 | Web Platform Tests: WebRTC subset (subtests passed) | 🥈 263 | 🥉 220 | 🥇 265 | 🥉 220 | 6th · 192 | 🥉 220 |
-| BrowserAudit (security tests passed) | 6th · 362 | 🥈 400 | 5th · 396 | 🥈 400 | 🥇 402 | 4th · 398 |
-| Octane 2.0 JavaScript score | 5th · 5390 | 🥇 65334 | 4th · 45358 | 🥉 59989 | 61042† | 🥈 63968 |
-| Speedometer 3.1 (runs per minute) | no result | 🥇 21.8 | 4th · 13.1 | 🥉 16.1 | 18.1† | 🥈 19.5 |
-| JetStream 3 (JavaScript and WebAssembly) | no result | 🥇 261.5 | 4th · 173.2 | 🥉 239.6 | 177.0† | 🥈 259.7 |
-| MotionMark 1.3.2 (animation) | no result | 🥇 1074.9 | 4th · 665.1 | 🥉 950.2 | no result | 🥈 1069.5 |
-| Kraken 1.1 (Mozilla's JavaScript suite) | no result | 🥈 440 ms | 4th · 534 ms | 🥉 448 ms | 474 ms† | 🥇 438 ms |
-| ARES-6 (newer JavaScript) | 5th · 56.7 ms | 🥈 8.4 ms | 4th · 13.2 ms | 🥉 8.9 ms | 13.8 ms† | 🥇 8.3 ms |
-| badssl.com (servers with good and bad security, treated as they should be) | no result | 🥇 36 | 4th · 30 | 🥉 34 | no result | 🥇 36 |
+| BrowserAudit (security tests passed) | 6th · 356 | 🥉 398 | 🥈 399 | 🥉 398 | 🥇 402 | 🥉 398 |
+| Octane 2.0 JavaScript score | 5th · 4339 | 🥈 48675 | 4th · 35264 | 🥉 45944 | 61042† | 🥇 49386 |
+| Speedometer 3.1 (runs per minute) | no result | 🥇 16.7 | 4th · 10.7 | 🥉 12.4 | 18.1† | 🥈 13.9 |
+| JetStream 3 (JavaScript and WebAssembly) | no result | 🥈 197.2 | 4th · 129.2 | 🥉 180.7 | 177.0† | 🥇 200.9 |
+| MotionMark 1.3.2 (animation) | no result | 🥇 1319.1 | 4th · 853.0 | 🥉 1173.5 | no result | 🥈 1300.0 |
+| Kraken 1.1 (Mozilla's JavaScript suite) | no result | 🥇 546 ms | 4th · 739 ms | 🥈 574 ms | 474 ms† | 🥉 587 ms |
+| ARES-6 (newer JavaScript) | 5th · 86.9 ms | 🥈 12.5 ms | 4th · 20.4 ms | 🥉 13.5 ms | 13.8 ms† | 🥇 12.0 ms |
+| badssl.com (servers with good and bad security, treated as they should be) | no result | 🥈 36 | no result | 🥈 36 | no result | 🥇 37 |
 | Web Platform Tests: CSS subset (subtests passed) | 4th · 418 | 🥇 420 | 5th · 414 | 🥇 420 | 6th · 413 | 🥇 420 |
 | Web Platform Tests: Content Security Policy subset (subtests passed) | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 |
 | Web Platform Tests: IndexedDB subset (subtests passed) | 6th · 172 | 🥇 173 | 🥇 173 | 🥇 173 | 🥇 173 | 🥇 173 |
@@ -157,9 +157,9 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 
 Each browser visits the sites of `bench/sites.txt` one after another in one session. A site has loaded without error if its server answered with a page rather than an error and something shows on it. These are live sites reached from a data centre, some of which turn robots away, so results move a little from run to run.
 
-<details><summary>Sites that failed in Swish (23)</summary>
+<details><summary>Sites that failed in Swish (22)</summary>
 
-microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (crashed), webex.com (HTTP 403), nytimes.com (HTTP 403), paypal.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), canva.com (HTTP 403), ozon.ru (https://ozon.ru/: Connection Failed: Connect error: connection timed out), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
+linkedin.com (HTTP 429), adobe.com (HTTP 403), roblox.com (HTTP 504), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (crashed), webex.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), canva.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
 
 </details>
 
@@ -168,35 +168,35 @@ microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), red
 | Test | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Date |
 |---|---|---|---|---|---|---|---|
 | Speed, memory and footprint (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.6098.32 | 2027-01-01 |
-| Speed, memory and footprint (Linux) | 0.1.0 (e51e89a) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 143.0.6115.8 | 2027-01-02 |
-| Speed, memory and footprint (Windows) | 0.1.0 (e51e89a) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | 142.0.6098.63 | 2027-01-02 |
-| Popular sites | 0.1.0 (22e395d) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Acid1 | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Acid2 | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Acid3 | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| HTML5test | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| CSS3 Test | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Octane 2.0 (Linux) | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
+| Speed, memory and footprint (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.6115.8 | 2027-01-02 |
+| Speed, memory and footprint (Windows) | 0.1.0 (f41f193) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | 142.0.6098.63 | 2027-01-02 |
+| Popular sites | 0.1.0 (635d360) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Acid1 | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Acid2 | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Acid3 | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| HTML5test | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| CSS3 Test | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Octane 2.0 (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
 | Octane 2.0 (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2027-01-01 |
-| Speedometer 3.1 (Linux) | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
+| Speedometer 3.1 (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
 | Speedometer 3.1 (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2027-01-01 |
-| Web Platform Tests: WebRTC | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Web Platform Tests: DOM | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| BrowserAudit | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| JetStream 3 (Linux) | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
+| Web Platform Tests: WebRTC | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Web Platform Tests: DOM | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| BrowserAudit | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| JetStream 3 (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
 | JetStream 3 (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2027-01-01 |
-| MotionMark 1.3.2 (Linux) | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
+| MotionMark 1.3.2 (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
 | MotionMark 1.3.2 (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2027-01-01 |
-| Kraken 1.1 (Linux) | 0.1.0 (e51e89a) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 143.0.0.0 | 2027-01-02 |
+| Kraken 1.1 (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
 | Kraken 1.1 (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2027-01-01 |
-| ARES-6 (Linux) | 0.1.0 (e51e89a) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 143.0.0.0 | 2027-01-02 |
+| ARES-6 (Linux) | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
 | ARES-6 (macOS) | 0.1.0 (3e86c80) | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2027-01-01 |
-| badssl.com | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
-| Web Platform Tests: CSS | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Web Platform Tests: CSP | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| Web Platform Tests: IndexedDB | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| ECMA-262 (test262) | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
-| ES.Next (test262, proposals at stage 3) | 0.1.0 (e51e89a) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| badssl.com | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | 143.0.0.0 | 2027-01-02 |
+| Web Platform Tests: CSS | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Web Platform Tests: CSP | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| Web Platform Tests: IndexedDB | 0.1.0 (f41f193) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| ECMA-262 (test262) | 0.1.0 (f41f193) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 143.0.0.0 | 2027-01-02 |
+| ES.Next (test262, proposals at stage 3) | 0.1.0 (f41f193) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 143.0.0.0 | 2027-01-02 |
 
 </details>
 
@@ -204,15 +204,14 @@ microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), red
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-The 38 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
+The 39 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: implied tags, the adoption agency and foster parenting; scripts run when the document has been read, not part way through |
-| Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; no contenteditable, no spelling checker, and a picker in a frame of another origin is cut to the frame |
 | XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, frames and scripts; entities of the document's own DTD, style sheets, a folding tree, XPath; no XSLT, no Shift_JIS, EUC, Big5 or GBK |
-| Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are pages of their own, each on its own thread with its own script engine, that scroll, take clicks and typing and talk to the page by postMessage. Left: scrolling and typing in frames of the same origin, and most of sandbox |
+| Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: frames of the same origin load, run scripts, scroll and are typed into; those of other origins are pages of their own, each on its own thread with its own script engine. sandbox, allow and Permissions-Policy, storage kept apart by the outermost site, window.frames and names, history shared with the page, see-through backgrounds. Left: documents of one origin on different threads cannot reach into each other, and frames do not scroll sideways |
 | **CSS** | | | | | | | |
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, baselines, gaps, flexible and automatic least sizes, right to left; no vertical writing modes |
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing, subgrids both ways, first and last baselines, children placed absolutely on lines, animated tracks; no vertical writing modes |
@@ -232,7 +231,7 @@ The 38 features that Swish and at least one other browser have in full are not e
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
 | Session restore and reopening closed tabs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: offered after a crash, done at every start by choice, and closed tabs and windows opened again, also after a restart; with where each tab has been, scrolling, zoom, history.state and what was typed where it is no secret, and loaded when first looked at. When the system is shut down with windows open it asks, even with the choice made; state that JSON cannot hold is not kept |
-| Downloads and printing | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not |
+| Downloads and printing | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; written to the disk as they come, of any size, with progress, pausing, resuming, cancelling and trying again at about:downloads (Ctrl+J), which opens files and their folders; the rest of one that was cut off is asked for where the server shows that it is the same; the folder can be chosen, or asked for each time; Ctrl+S saves the page, without what it brings in. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not |
 | Developer tools | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a docked panel (F12) with a console that evaluates in the page, completes and opens objects; the DOM tree and the matched rules, both changed in place; forced :hover, :active and :focus; grid and flex overlays; requests with headers, what was sent and came back, a waterfall and copy as cURL; sources with colours and search; cookies and storage that can be edited; the page in a window of another size; and lanes of what its thread was busy with. No debugger with breakpoints, no profile by function, and nothing of WebSockets |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -273,7 +272,7 @@ The Swish column is kept in step with the code by hand; the other feature column
 
 ## Brio among the JavaScript engines
 
-**Brio is at place 7 with a score of 4,214**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), by the zoo's [own tests](https://github.com/ivankra/javascript-zoo). These are the first 10 of 51.
+**Brio is at place 7 with a score of 4,149**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), by the zoo's [own tests](https://github.com/ivankra/javascript-zoo). These are the first 10 of 51.
 
 | Place | Engine | Written in | JIT | Score | ES1–ES5 | ES6 | ES2016+ |
 |---:|---|---|:---:|---:|---:|---:|---:|
@@ -283,12 +282,12 @@ The Swish column is kept in step with the code by hand; the other feature column
 | 4 | [SpiderMonkey](https://spidermonkey.dev/) | C++ | ✓ | 19,782 | 100% | 98% | 100% |
 | 5 | [GraalJS](https://www.graalvm.org/javascript/) | Java | ✓ | 11,531 | 100% | 98% | 100% |
 | 6 | JScript9 / Chakra | C++ | ✓ | 4,324 | 99% | 11% | 2% |
-| **7** | <img src="docs/logos/brio.png" width="18" alt=""> **Brio** | **Rust** |  | **4,214** | **100%** | **98%** | **100%** |
+| **7** | <img src="docs/logos/brio.png" width="18" alt=""> **Brio** | **Rust** |  | **4,149** | **100%** | **98%** | **100%** |
 | 8 | [Nashorn](https://openjdk.org/projects/nashorn/) | Java | ✓ | 3,761 | 99% | 30% | 3% |
 | 9 | [iv / lv5](https://github.com/Constellation/iv.git) | C++ | ✓ | 3,251 | 98% | 16% | 1% |
 | 10 | [Hermes V1](https://hermesengine.dev/) | C++ |  | 2,432 | 98% | 90% | 81% |
 
-The score is that of the V8 benchmark suite, version 7; higher is better, and the fastest engine has 47,285. Those of the others are the zoo's, from its own machine. Brio's is measured by CI and put on the same scale with QuickJS-NG, which runs next to it: Brio got 4,429 there and QuickJS-NG 986, which has 939 in the zoo. Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.
+The score is that of the V8 benchmark suite, version 7; higher is better, and the fastest engine has 47,285. Those of the others are the zoo's, from its own machine. Brio's is measured by CI and put on the same scale with QuickJS-NG, which runs next to it: Brio got 3,464 there and QuickJS-NG 784, which has 939 in the zoo. Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.
 
 ¹ Does not get through all eight benchmarks; the score is the mean of those it can do.
 
@@ -440,11 +439,11 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | Place | Browser | Security tests passed |
 |---:|---|---:|
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 402 |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 400 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 400 |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 398 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 396 |
-| **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **362** |
+| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 399 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 398 |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 398 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 398 |
+| **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **356** |
 
 <a id="rank-badssl"></a>
 
@@ -452,11 +451,11 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 
 | Place | Browser | Servers treated as they should be |
 |---:|---|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 36 |
-| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 36 |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 34 |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 30 |
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 37 |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 36 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 36 |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
+| – | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | no result |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | no result |
 
 <a id="rank-es262"></a>
@@ -495,11 +494,11 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Score |
 |---:|---|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 65334 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 63968 |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 59989 |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 45358 |
-| **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **5390** |
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 49386 |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 48675 |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 45944 |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 35264 |
+| **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **4339** |
 
 **Octane 2.0 on a Mac**
 
@@ -516,10 +515,10 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Runs per minute |
 |---:|---|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 21.8 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 19.5 |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 16.1 |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 13.1 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 16.7 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 13.9 |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 12.4 |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 10.7 |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
 **Speedometer 3.1 on a Mac**
@@ -537,10 +536,10 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Score |
 |---:|---|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 261.5 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 259.7 |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 239.6 |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 173.2 |
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 200.9 |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 197.2 |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 180.7 |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 129.2 |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
 **JetStream 3 on a Mac**
@@ -558,10 +557,10 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Score |
 |---:|---|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1074.9 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1069.5 |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 950.2 |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 665.1 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1319.1 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1300.0 |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 1173.5 |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 853.0 |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
 **MotionMark 1.3.2 on a Mac**
@@ -579,10 +578,10 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Time |
 |---:|---|---:|
-| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 438 ms |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 440 ms |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 448 ms |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 534 ms |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 546 ms |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 574 ms |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 587 ms |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 739 ms |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
 **Kraken 1.1 on a Mac**
@@ -600,11 +599,11 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Time |
 |---:|---|---:|
-| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 8.3 ms |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 8.4 ms |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 8.9 ms |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 13.2 ms |
-| **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **56.7 ms** |
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 12.0 ms |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 12.5 ms |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 13.5 ms |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 20.4 ms |
+| **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **86.9 ms** |
 
 **ARES-6 on a Mac**
 
@@ -621,12 +620,12 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 
 | Place | Browser | Median | Fastest | Slowest |
 |---:|---|---:|---:|---:|
-| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **61 ms** | **7 ms** | **191 ms** |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1337 ms | 362 ms | 1799 ms |
-| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1765 ms | 636 ms | 2421 ms |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 2265 ms | 535 ms | 2897 ms |
+| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **61 ms** | **12 ms** | **186 ms** |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1315 ms | 537 ms | 1799 ms |
+| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1576 ms | 1054 ms | 2376 ms |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 2212 ms | 848 ms | 2897 ms |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 10108 ms† | 9630 ms | 10690 ms |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1439 ms† | 447 ms | 2749 ms |
+| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1298 ms† | 639 ms | 2749 ms |
 
 The time from launching the browser to the pixels of a page, over the 14 benchmark pages on each system (Linux, Windows, macOS): the median of them, and the fastest and the slowest. Each page has its own row in the measured events above.
 
@@ -634,11 +633,11 @@ The time from launching the browser to the pixels of a page, over the 14 benchma
 
 | Place | Browser | Mean | Fastest | Slowest |
 |---:|---|---:|---:|---:|
-| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **184 ms** | **40 ms** | **553 ms** |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 554 ms | 195 ms | 1359 ms |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 574 ms | 283 ms | 1034 ms |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 692 ms | 384 ms | 1491 ms |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1679 ms | 883 ms | 3675 ms |
+| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **191 ms** | **37 ms** | **553 ms** |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 572 ms | 305 ms | 1491 ms |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 581 ms | 302 ms | 1359 ms |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 628 ms | 389 ms | 1034 ms |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1863 ms | 1341 ms | 3675 ms |
 | 6 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 3980 ms | 3116 ms | 4586 ms |
 
 The time from launching the browser as its user does, with a new profile, to its window being on the screen, over the systems (Linux, Windows, macOS). No page is asked for and no picture is taken, so every browser is measured the same way.
@@ -647,11 +646,11 @@ The time from launching the browser as its user does, with a new profile, to its
 
 | Place | Browser | Median | Least | Most |
 |---:|---|---:|---:|---:|
-| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **28 MB** | **5 MB** | **117 MB** |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 201 MB | 138 MB | 289 MB |
-| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 221 MB | 182 MB | 266 MB |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 240 MB | 213 MB | 333 MB |
-| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 309 MB | 180 MB | 435 MB |
+| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **32 MB** | **10 MB** | **118 MB** |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 199 MB | 142 MB | 280 MB |
+| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 228 MB | 171 MB | 267 MB |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 239 MB | 213 MB | 334 MB |
+| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 297 MB | 184 MB | 437 MB |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | not measured |  |  |
 
 The most memory unique to the process tree while showing each of the same pages.
@@ -665,7 +664,7 @@ The most memory unique to the process tree while showing each of the same pages.
 | **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **20.4 MB** | **17 MB** | **23 MB** |
 | 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 401.7 MB | 314 MB | 530 MB |
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 479.0 MB | 393 MB | 590 MB |
-| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 578.8 MB | 457 MB | 754 MB |
+| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 579.4 MB | 458 MB | 754 MB |
 | 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 938.0 MB | 687 MB | 1171 MB |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | not measured |  |  |
 
@@ -680,29 +679,29 @@ Over the systems (Linux, Windows, macOS). Safari's engine is part of macOS, so i
 | **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **1** |
 | 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 6 |
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 10 |
-| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 13 |
-| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 16 |
+| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 12 |
+| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 15 |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 4† |
 
 **CPU time to show the 55,000-node document**
 
 | Place | Browser | CPU time |
 |---:|---|---:|
-| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **108 ms** |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1853 ms |
-| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 2617 ms |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 2824 ms |
+| **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **150 ms** |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1909 ms |
+| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 2983 ms |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 3047 ms |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 74938 ms† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 2518 ms† |
+| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 2695 ms† |
 
 **Disk written by a first run (new profile)**
 
 | Place | Browser | Written |
 |---:|---|---:|
 | **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **0.0 MB** |
-| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 4.5 MB |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 3.2 MB |
 | 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 5.6 MB |
-| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 14.9 MB |
+| 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 15.3 MB |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 0.0 MB† |
 | – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 7.4 MB† |
 
@@ -711,10 +710,10 @@ Over the systems (Linux, Windows, macOS). Safari's engine is part of macOS, so i
 | Place | Browser | Sites |
 |---:|---|---:|
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 100 |
-| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 82 |
-| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **77** |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 70 |
-| 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 69 |
+| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 85 |
+| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **78** |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 70 |
+| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 69 |
 | 6 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 68 |
 
 **Most sites in a row without an error**
@@ -722,21 +721,21 @@ Over the systems (Linux, Windows, macOS). Safari's engine is part of macOS, so i
 | Place | Browser | Sites in a row |
 |---:|---|---:|
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 100 |
-| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 30 |
-| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **16** |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 16 |
-| 5 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 8 |
-| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 8 |
+| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 26 |
+| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **20** |
+| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 13 |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 13 |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 13 |
 
 **Median time to load a site (66 that all of them loaded)**
 
 | Place | Browser | Median time |
 |---:|---|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1.1 s |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1.2 s |
-| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1.2 s |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 1.3 s |
-| **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **1.8 s** |
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1.3 s |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1.4 s |
+| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1.6 s |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 1.8 s |
+| **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **2.0 s** |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 0.0 s† |
 
 † Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time.
