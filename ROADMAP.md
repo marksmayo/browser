@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 242 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 243 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 68 | 12 | 33 | 12 | 11 | 157 |
+| 3. Engine | 69 | 13 | 33 | 12 | 11 | 157.5 |
 | 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **22** | **51** | **24** | **15** | **242** |
+| **All** | **113** | **23** | **51** | **24** | **15** | **242.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -319,6 +319,7 @@ Done:
 | 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
 | 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
 | 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
+| 3.77 | The user agent: discuss and implement a proper one, so that fewer sites answer 403. Today it is `Mozilla/5.0 (…) Gliss/0.1 Swish/0.1`, which many do not know. To decide: which names of other browsers it carries, as theirs do (`AppleWebKit`, `Chrome`, `Safari`), and whether the `Sec-CH-UA` headers and `navigator.userAgentData` go with it; then compare which of the popular sites still refuse | S |
 | 3.65 | Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt | XL |
 
 ## 4. Browser features
