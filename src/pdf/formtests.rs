@@ -654,3 +654,33 @@ fn a_box_whose_look_says_no_size_gets_both_made() {
         assert_eq!(again.file.at(&look.stream().unwrap().dict, "BBox").nums(), [0.0, 0.0, 50.0, 50.0], "{state}");
     }
 }
+
+#[test]
+fn a_form_that_only_another_program_can_show_says_so() {
+    // XFA forms whose pages are made by the program: marked so in the catalogue (7.7.2) or in the form's
+    // own settings, or with pages that hold nothing.
+    let settings = |says: &str| stream("", format!("<config><acrobat><acrobat7><dynamicRender>{says}</dynamicRender></acrobat7></acrobat></config>").as_bytes());
+    let file = |catalogue: &str, content: &str, xfa: &str, says: &str| {
+        let mut all = form(xfa, &[]);
+        all[0] = o(&format!("<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R {catalogue} >>"));
+        all[3] = stream("", content.as_bytes());
+        all.push(settings(says));
+        all
+    };
+    const WAIT: &str = "BT /Helv 12 Tf 10 100 Td (Please wait...) Tj ET";
+    const BOTH: &str = "/XFA [(config) 6 0 R]";
+    for all in [file("/NeedsRendering true", WAIT, BOTH, "forbidden"), file("", WAIT, BOTH, " required "), file("", WAIT, "/XFA 6 0 R", "required"), file("", " ", BOTH, "forbidden")] {
+        assert!(open(&all).foreign());
+        let r = crate::net::Resource { bytes: build(&all), content_type: "application/pdf".into(), url: url::Url::parse("https://example.test/form.pdf").unwrap(), status: 200, headers: Vec::new() };
+        let html = with_fonts(|f| view::page(&r, f));
+        assert!(html.contains("This form needs another program") && html.contains("download=\"form.pdf\"") && !html.contains("<canvas"), "{html}");
+    }
+    // Pages that are there are shown, and so is a form that has fields of the other kind too, or only those.
+    for all in [file("", WAIT, BOTH, "forbidden"), file("", WAIT, "", "required"), file("/NeedsRendering true", " ", "", "required"), file("", WAIT, "/XFA [(config) 99 0 R]", "required"), file("", WAIT, "/XFA [(config)]", "required")] {
+        assert!(!open(&all).foreign());
+    }
+    let mut all = form("/XFA 14 0 R", &each());
+    all.push(settings("required"));
+    assert_eq!(all.len(), 14);
+    assert!(!open(&all).foreign());
+}

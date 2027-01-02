@@ -349,6 +349,12 @@ fn open(file: Closed, password: &[u8], fonts: &mut Fonts) -> String {
         }
         Err(Problem::Broken(why)) => return sorry("This PDF cannot be shown", &format!("<p>The file could not be read: {}.</p>", esc(&why))),
     };
+    if doc.foreign() {
+        return sorry(
+            "This form needs another program",
+            "<p>It is an XFA form, whose pages are made by the program that opens it. Swish cannot show it or fill it in.</p><p>Programs that know such forms, such as Adobe Acrobat Reader, can open the file.</p>",
+        );
+    }
     let id = SHOWN.with(|s| {
         let mut s = s.borrow_mut();
         let id = s.number(file.fresh);
