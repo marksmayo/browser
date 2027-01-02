@@ -3245,7 +3245,8 @@ mod tests {
         // At twice the scale everything is twice the size; a menu of the page opens on the page.
         let page = snapshot(&urls[1..], (640, 400), 2.0, 1.0, Some("page"));
         assert_eq!((page.w, page.h), (640, 400 + 216));
-        assert_eq!(at(&page, 640 * 2 / 5 + 20, 216 + 120 + 20), 0xFF_FFFF);
+        // (Looked at beside its last entry, from below: without a printer it is an entry shorter.)
+        assert_eq!(at(&page, 640 * 2 / 5 + 20, page.h - 4 - 10 - 28), 0xFF_FFFF);
         let plain = snapshot(&urls, (640, 400), 1.0, 1.5, Some("no such menu"));
         assert_eq!(at(&plain, 600, 300), 0xC8_0000);
         assert_ne!(view.px, plain.px);
