@@ -23,10 +23,17 @@ const PRELUDE: [(&str, &str); 9] = [("dom.js", include_str!("dom.js")), ("select
 
 #[path = "xmljs.rs"]
 mod xmljs;
+#[path = "editjs.rs"]
+mod editjs;
 #[path = "audio/page.rs"]
 pub mod audiopage;
 #[path = "audio/worklet.rs"]
 mod audioworklet;
+#[path = "frames/bonds.rs"]
+mod bonds;
+#[path = "frames/reach.rs"]
+mod reach;
+pub(crate) use bonds::permits;
 
 thread_local! {
     /// An engine that is ready for the next page.
@@ -537,7 +544,7 @@ impl Host {
             self.layouts.insert(root, lbox.map(Rc::new));
         }
         // The page's own window has scrolled since.
-        let at = (0.0, if root == Dom::ROOT { self.window } else { 0.0 });
+        let at = (0.0, if root == Dom::ROOT { self.window } else { self.dom.scrolls.get(&root).map_or(0.0, |s| s.1) });
         if self.layouts.get(&root).and_then(|l| l.as_deref()).is_some_and(|l| !crate::scroll::settled(l, at)) {
             let size = self.viewport_of(root);
             if let Some(Some(l)) = self.layouts.get_mut(&root) {
@@ -545,6 +552,14 @@ impl Host {
             }
         }
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
+    }
+
+    /// The size of the frame that shows a document, and the height of all that is in it.
+    fn extent_of(&mut self, doc: NodeId) -> (f32, f32, f32) {
+        let (w, h) = self.viewport_of(doc);
+        let first = self.dom.nodes[doc].children.iter().copied().find(|&c| self.dom.element(c).is_some());
+        let tall = first.and_then(|f| self.rect_of(f)).and_then(|_| self.layouts.get(&doc)?.as_deref()).map_or(0.0, crate::layout::extent);
+        (w, h, tall.max(h))
     }
 
     /// What a drawing says of one of its elements: its box, its matrix, the length of its path and the like.
@@ -808,6 +823,10 @@ pub struct Js {
     /// The document's address, when a script changed it without loading (pushState).
     pub url_change: Option<Url>,
     pub history_go: Option<i32>,
+    /// The documents in frames whose room is another than before, until their scripts are told.
+    resized: Vec<NodeId>,
+    /// The room each of them had when it was last shown.
+    rooms: HashMap<NodeId, (f32, f32)>,
 }
 
 fn id_arg(a: Args, i: usize) -> Option<NodeId> {
@@ -991,12 +1010,14 @@ fn byte_string(bytes: &[u8], ctx: &mut Vm) -> Value {
 }
 
 /// The origin an address keeps its localStorage under, or None for those that keep nothing (data:, about:).
+/// A page in a frame of another site's page keeps its own apart from what it keeps elsewhere.
 fn storage_origin(url: &Url) -> Option<String> {
-    match url.scheme() {
-        "http" | "https" => Some(url.origin().ascii_serialization()),
-        "file" => Some("file://".to_string()),
-        _ => None,
-    }
+    let origin = match url.scheme() {
+        "http" | "https" => url.origin().ascii_serialization(),
+        "file" => "file://".to_string(),
+        _ => return None,
+    };
+    crate::sandbox::place(url, origin)
 }
 
 /// Where an origin's localStorage is kept on the disk, if it is.
@@ -1242,20 +1263,55 @@ fn span_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<crate::idb::Span> {
 /// What `idb.js` needs: see `idb.rs`.
 /// The frames of other origins, which are pages of their own (see `apart`).
 fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
-    // __farOpen(frame, address, may it send the page elsewhere: "", "acted", "free" or "never") -> whether a page was started for the frame
+    // __docScroll(document in a frame[, y]) -> how far it is scrolled, having been taken there
+    v.push(("__docScroll", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(Value::from(0.0)) };
+        let to = if a.get(1).is_nullish() { None } else { Some(or_zero(a, 1, ctx)?) };
+        Ok(Value::from(host(|h| {
+            let now = h.dom.scrolls.get(&doc).map_or(0.0, |s| s.1);
+            let Some(to) = to.filter(|_| h.dom.frames.contains_key(&doc)) else { return now as f64 };
+            let (_, vh, tall) = h.extent_of(doc);
+            let to = if to.is_finite() { (to.max(0.0) as f32).round().min((tall - vh).max(0.0).round()) } else { 0.0 };
+            if to != now {
+                h.dom.scrolls.insert(doc, (0.0, to));
+                h.parts.push(doc);
+            }
+            to as f64
+        })))
+    }));
+    // __docSize(document in a frame) -> [the width and height of its frame, the height of all that is in it]
+    v.push(("__docSize", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(NULL) };
+        let (w, h, tall) = host(|h| h.extent_of(doc));
+        Ok(array([w, h, tall].map(|v| Value::from(v as f64)), ctx))
+    }));
+    // __aim(document in a frame, id|null): what the fragment of its address names
+    v.push(("__aim", |_, _, a| {
+        let (Some(doc), at) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(UNDEFINED) };
+        host(|h| {
+            if h.dom.aims.get(&doc).copied() != at {
+                match at {
+                    Some(n) => h.dom.aims.insert(doc, n),
+                    None => h.dom.aims.remove(&doc),
+                };
+                h.changed_in(doc);
+            }
+        });
+        Ok(UNDEFINED)
+    }));
+    // __farOpen(frame, address) -> whether a page was started for the frame
     v.push(("__farOpen", |ctx, _, a| {
         let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
         let to = str_arg(a, 1, ctx)?;
-        let away = match str_arg(a, 2, ctx)?.as_str() {
-            "acted" => crate::apart::Away::Acted,
-            "free" => crate::apart::Away::Free,
-            "never" => crate::apart::Away::Never,
-            _ => crate::apart::Away::Usual,
-        };
         Ok(Value::from(host(|h| {
             // What was fetched for it already may have come from anywhere a frame of the page's own may.
             let held = crate::apart::holds(el);
-            let Some(url) = Url::parse(&to).ok().filter(|u| held || matches!(u.scheme(), "http" | "https")) else { return false };
+            let fits = |u: &Url| match u.scheme() {
+                "http" | "https" | "data" => true,
+                "blob" => crate::workers::own_blob(u, crate::sandbox::origin(&h.base)),
+                _ => false,
+            };
+            let Some(url) = Url::parse(&to).ok().filter(|u| held || fits(u)) else { return false };
             // The page's policy says what its frames may show.
             if !held && !crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) {
                 return false;
@@ -1264,17 +1320,10 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
             if crate::trackers::refused(Some(&h.base), &url) {
                 return false;
             }
-            // The documents that hold the frame, the nearest first: those of the page itself.
-            let (mut above, mut doc) = (Vec::new(), h.dom.top(el));
-            loop {
-                above.push(h.dom.addresses.get(&doc).cloned().unwrap_or_else(|| h.base.clone()));
-                match h.dom.frames.get(&doc) {
-                    Some(&f) if above.len() < 64 => doc = h.dom.top(f),
-                    _ => break,
-                }
-            }
-            let room = h.room_of(el);
-            crate::apart::open(el, url, above, room, away)
+            let refer = h.net().refer;
+            let framed = crate::apart::Framed::new(&h.dom, &h.base, el, &url, refer, true);
+            let (room, sends) = (h.room_of(el), bonds::posted(&url));
+            crate::apart::open(el, url, framed, room, sends)
         })))
     }));
     v.push(("__farClose", |_, _, a| {
@@ -1284,52 +1333,39 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         }
         Ok(UNDEFINED)
     }));
-    // __farGo(frame, address) -> whether the page in the frame was sent there
-    v.push(("__farGo", |ctx, _, a| {
-        let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
-        let to = str_arg(a, 1, ctx)?;
-        Ok(Value::from(host(|h| {
-            let Some(url) = Url::parse(&to).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return false };
-            crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) && !crate::trackers::refused(Some(&h.base), &url) && crate::apart::go(el, url)
-        })))
-    }));
-    // __farPost(frame, target origin, text, ...buffers): a message for the page in the frame
-    v.push(("__farPost", |ctx, _, a| {
-        let Some(el) = id_arg(a, 0) else { return Ok(UNDEFINED) };
-        let (target, data) = (str_arg(a, 1, ctx)?, message(a, 2, ctx)?);
-        // Where it comes from is for the browser to say, not for the script.
-        let origin = host(|h| origin_text(&h.base));
-        crate::apart::post(el, data, origin, target);
-        Ok(UNDEFINED)
-    }));
-    // __farNews() -> ["load", frame] or ["message", frame, text, buffers, origin, for the outermost, handed on], or null
+    // __farNews() -> null, or what is new: ["load", frame], ["home" or "went", frame, address, in place of where it was],
+    // ["step", frame, address, state, is it a new place?], ["walk", frame, by, only its own places?], ["go", frame, address]
+    // or ["message", document, text, buffers, origin, the way to who sent it]
     v.push(("__farNews", |ctx, _, _| {
         host(|h| {
-            if let Some(url) = crate::apart::gather(&h.dom, &h.base) {
-                h.nav = Some((url, None));
+            if let Some((url, body)) = crate::apart::gather(&h.dom, &h.base) {
+                h.nav = Some((url.clone(), crate::apart::blamed(&url, body)));
             }
         });
         Ok(match crate::apart::next_news() {
             None => NULL,
             Some(crate::apart::News::Load(el)) => array([s("load", ctx), Value::from(el as f64)], ctx),
-            Some(crate::apart::News::Message { el, data: (text, buffers), origin, top, relayed }) => {
+            Some(crate::apart::News::Home(el, url, what, replaces)) => {
+                let to = s(url.as_str(), ctx);
+                bonds::post(url, what);
+                array([s("home", ctx), Value::from(el as f64), to, Value::from(replaces)], ctx)
+            }
+            Some(crate::apart::News::Went(el, url, replaces)) => array([s("went", ctx), Value::from(el as f64), s(url.as_str(), ctx), Value::from(replaces)], ctx),
+            Some(crate::apart::News::Step(el, url, state, push)) => {
+                array([s("step", ctx), Value::from(el as f64), s(url.as_str(), ctx), s(&state.unwrap_or_default(), ctx), Value::from(push)], ctx)
+            }
+            Some(crate::apart::News::Walk(el, by, only)) => array([s("walk", ctx), Value::from(el as f64), Value::from(by as f64), Value::from(only)], ctx),
+            Some(crate::apart::News::Go(el, url, body)) => {
+                let to = s(url.as_str(), ctx);
+                bonds::post(url, body);
+                array([s("go", ctx), Value::from(el as f64), to], ctx)
+            }
+            Some(crate::apart::News::Message { doc, data: (text, buffers), origin, from }) => {
                 let items: Vec<Value> = buffers.into_iter().map(|b| buffer(b, ctx)).collect();
                 let buffers = array(items, ctx);
-                array([s("message", ctx), Value::from(el as f64), s(&text, ctx), buffers, s(&origin, ctx), Value::from(top), Value::from(relayed)], ctx)
+                array([s("message", ctx), Value::from(doc as f64), s(&text, ctx), buffers, s(&origin, ctx), s(&reach::written(&from), ctx)], ctx)
             }
         })
-    }));
-    // From a page in a frame to those around it. __farUp("post", target origin, to the outermost, text, ...buffers);
-    // __farUp("go", address, of the outermost) -> whether it may send it there
-    v.push(("__farUp", |ctx, _, a| {
-        let (kind, what, top) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, ctx.truthy(a.get(2)));
-        if kind == "post" {
-            let data = message(a, 3, ctx)?;
-            let origin = host(|h| origin_text(&h.base));
-            crate::apart::say_up(data, origin, what, top);
-            return Ok(Value::from(true));
-        }
-        Ok(Value::from(host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
     }));
 }
 
@@ -1440,13 +1476,8 @@ fn services(v: &mut Vec<(&'static str, NativeFn)>) {
 fn databases(v: &mut Vec<(&'static str, NativeFn)>) {
     use crate::idb::{self, Op};
     fn origin() -> Option<String> {
-        let of = |u: &Url| match u.scheme() {
-            "http" | "https" => Some(origin_text(u)),
-            "file" => Some("file://".to_string()),
-            _ => None,
-        };
         // A worker's script may have come from a blob, of the page that made the worker.
-        host(|h| if h.base.scheme() == "blob" { h.net().page.as_ref().and_then(of) } else { of(&h.base) })
+        host(|h| if h.base.scheme() == "blob" { h.net().page.as_ref().and_then(storage_origin) } else { storage_origin(&h.base) })
     }
     fn id(a: Args, i: usize, ctx: &mut Vm) -> Res<u64> {
         Ok(or_zero(a, i, ctx)? as u64)
@@ -1956,6 +1987,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let key = str_arg(a, 0, ctx)?;
         Ok(host(|h| match key.as_str() {
             "url" => s(h.base.as_str(), ctx),
+            "origin" => s(&crate::sandbox::origin(&h.base), ctx),
+            "opaque" => Value::from(crate::sandbox::opaque()),
+            "box" => Value::from(crate::sandbox::of(Dom::ROOT).0 as f64),
+            // Did all that is around it come safely? That is asked for what no server sent.
+            "safe" => Value::from(crate::apart::above().is_none_or(|l| l.iter().all(|u| crate::service::secure(u) || u.scheme() == "data"))),
             "scale" => Value::from(css::device_scale() as f64),
             // The developer tools' end in the page, if somebody is looking.
             "dev" => s(crate::devtools::script(), ctx),
@@ -1975,6 +2011,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 Some(list) => s(&serde_json::Value::from(list.iter().map(origin_text).collect::<Vec<_>>()).to_string(), ctx),
                 None => s("", ctx),
             },
+            "path" => s(&crate::apart::ways::here().iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","), ctx),
+            // What the frame it is in is called.
+            "name" => s(&if crate::apart::framed() { crate::apart::name() } else { String::new() }, ctx),
+            "focused" => Value::from(crate::apart::focused()),
             _ => UNDEFINED,
         }))
     }));
@@ -1986,6 +2026,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__navigate", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
+        crate::apart::ways::replaces(ctx.truthy(a.get(1)));
         host(|h| h.nav = h.base.join(to.trim()).ok().map(|u| (u, None)));
         Ok(UNDEFINED)
     }));
@@ -2143,19 +2184,37 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(array([s(kind, ctx), Value::from(node as f64), opt_id(extra)], ctx))
     }));
     // __submit(form, submitter): go where the form sends its data.
-    v.push(("__submit", |_, _, a| {
-        if let Some(f) = id_arg(a, 0) {
-            let by = id_arg(a, 1);
-            host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base).or(h.nav.take()));
-        }
-        Ok(UNDEFINED)
+    // __submit(form, by, names and values or null, type or null, bytes, is it for another window than the page's?)
+    // -> where that window is to go: what is sent is kept for when it does; null if the page itself goes there
+    v.push(("__submit", |ctx, _, a| {
+        let Some(f) = id_arg(a, 0) else { return Ok(NULL) };
+        let (by, other) = (id_arg(a, 1), ctx.truthy(a.get(5)));
+        let text = |i: usize, ctx: &mut Vm| -> Res<Option<String>> { if i < a.n && a.get(i) != NULL { str_arg(a, i, ctx).map(Some) } else { Ok(None) } };
+        let (pairs, kind, bytes) = (text(2, ctx)?, text(3, ctx)?, bytes_arg(a, 4, ctx)?);
+        let given = pairs.map(|p| crate::forms::Given { pairs: url::form_urlencoded::parse(p.as_bytes()).into_owned().collect(), whole: kind.map(|k| (k, bytes)) });
+        let to = host(|h| {
+            let (url, body) = crate::forms::submission_of(&h.dom, f, by, &h.base_of(f), given)?;
+            if !other {
+                h.nav = Some((url, body));
+                return None;
+            }
+            let to = url.to_string();
+            bonds::post(url, body.map(|b| (b, h.base.clone())));
+            Some(to)
+        });
+        Ok(match to {
+            Some(to) => s(&to, ctx),
+            None => NULL,
+        })
     }));
-    // __focus(id|null, fromScript)
+    // __focus(id|null, the document it is in)
     v.push(("__focus", |_, _, a| {
-        let n = id_arg(a, 0);
+        let (n, home) = (id_arg(a, 0), id_arg(a, 1).unwrap_or(Dom::ROOT));
         host(|h| {
+            h.dom.ui.home = home;
             if h.dom.ui.focus != n {
                 h.dom.ui.focus = n;
+                h.dom.editing.past.forget();
                 h.dom.ui.scroll = (0.0, 0.0);
                 let len = n.map_or(0, |n| crate::forms::raw(&h.dom, n).chars().count());
                 (h.dom.ui.caret, h.dom.ui.anchor, h.dom.ui.part) = (len, len, 0);
@@ -2255,6 +2314,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     // __pickedHand() -> the document last worked in
     v.push(("__pickedHand", |_, _, _| Ok(Value::from(host(|h| if h.dom.frames.contains_key(&h.dom.chosen.hand) { h.dom.chosen.hand } else { Dom::ROOT }) as f64))));
+    editjs::natives(&mut v);
     // The clipboard. What may be done with it is for `clip` to say, whatever the scripts think.
     fn clip(c: Option<crate::clip::Clip>, ctx: &mut Vm) -> Value {
         let Some(c) = c else { return NULL };
@@ -2268,12 +2328,12 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let png = if a.get(2).is_nullish() { None } else { Some(bytes_arg(a, 2, ctx)?) };
         Ok(crate::clip::Clip { text: text(0, ctx)?, html: text(1, ctx)?, png })
     }
-    v.push(("__clipMay", |_, _, _| Ok(Value::from(crate::clip::just_acted()))));
+    v.push(("__clipMay", |ctx, _, _| Ok(Value::from(permits(ctx, "clipboard-write") && crate::clip::just_acted()))));
     // __clipPut(text, html, png) writes that, or without any of them what the page offered
     v.push(("__clipPut", |ctx, _, a| {
         let c = if a.n == 0 { crate::clip::offered().unwrap_or_default() } else { clip_arg(a, ctx)? };
         let fits = c.png.as_ref().is_none_or(|p| p.starts_with(b"\x89PNG") && crate::page::decode_image(p).is_some());
-        let may = crate::clip::just_acted() && fits && !c.is_empty();
+        let may = permits(ctx, "clipboard-write") && crate::clip::just_acted() && fits && !c.is_empty();
         if may {
             crate::clip::write(c);
         }
@@ -2285,9 +2345,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     v.push(("__clipPasted", |ctx, _, _| Ok(clip(crate::clip::pasted(), ctx))));
-    v.push(("__clipAsk", |_, _, _| Ok(Value::from(crate::clip::ask()))));
-    v.push(("__clipMayRead", |_, _, _| Ok(Value::from(crate::clip::may_read()))));
-    v.push(("__clipRead", |ctx, _, _| Ok(clip(crate::clip::may_read().then(crate::clip::read), ctx))));
+    v.push(("__clipAsk", |ctx, _, _| Ok(Value::from(permits(ctx, "clipboard-read") && crate::clip::ask()))));
+    v.push(("__clipMayRead", |ctx, _, _| Ok(Value::from(permits(ctx, "clipboard-read") && crate::clip::may_read()))));
+    v.push(("__clipRead", |ctx, _, _| Ok(clip((permits(ctx, "clipboard-read") && crate::clip::may_read()).then(crate::clip::read), ctx))));
     // __find(document, text, match case, backwards, go round, whole words) -> whether it was found, and selected
     v.push(("__find", |ctx, _, a| {
         let Some(doc) = id_arg(a, 0) else { return Ok(Value::from(false)) };
@@ -2577,11 +2637,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let doc = h.dom.create(NodeData::Document);
             if let Some(f) = frame {
                 h.dom.frames.insert(doc, f);
+                h.changed_in(doc);
             }
             let mut kind = "";
             let url = if rel.trim().is_empty() { None } else { frame.map_or_else(|| h.base.clone(), |f| h.base_of(f)).join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
             // The documents of other origins are not for this page to see.
-            let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
+            let url = url.filter(|u| match u.scheme() {
+                "http" | "https" => crate::sandbox::own(&h.base, u),
+                "blob" => crate::workers::own_blob(u, crate::sandbox::origin(&h.base)),
+                _ => true,
+            });
             // Nor those the page's policy keeps out of its frames.
             let url = url.filter(|u| frame.is_none_or(|f| crate::csp::within(h.dom.top(f), || crate::csp::frame(u))));
             // A document that no server sent (one written into the frame, or carried whole in a data:
@@ -2592,22 +2657,33 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
             let got = url.and_then(|u| {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
+                // A form in the frame may have sent something along.
+                let (what, from) = bonds::posted(&u).unzip();
+                h.net().post = what;
+                // One of another origin is who sends it then, and not the page.
+                let page = from.filter(|f| !crate::sandbox::own(f, &h.base)).map(|f| h.net().page.replace(f));
                 let got = h.net().fetch_frame(&u).ok();
+                h.net().post = None;
+                if let Some(page) = page {
+                    h.net().page = page;
+                }
                 h.net().bypass = was;
                 got
             });
-            apart |= frame.is_some() && got.as_ref().is_some_and(|r| crate::csp::holds_apart(&r.headers));
+            let boxed = got.as_ref().filter(|_| frame.is_some()).map_or(Default::default(), |r| crate::csp::sandbox(&r.headers));
+            apart |= boxed.has(crate::sandbox::Flags::ORIGIN);
             let client = got.as_ref().and_then(|r| crate::service::aside(r, ":client")).map(str::to_string);
             // What the page's own origin answers with may be a document of another, where it sends
             // the asker on: that is no more for this page to see, and is shown as a page of its own.
-            let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && r.url.origin() != h.base.origin());
+            let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && !crate::sandbox::own(&h.base, &r.url));
             let got = got.filter(|_| !far);
             // A document may refuse to be shown in a frame, or in the frames of others.
             let mut got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
             // A PDF in a frame is shown by the viewer built in, a page of the browser's own making. The
             // page around it is not to read what is filled in there, nor to work its buttons: whatever
             // the PDF's origin, its viewer is a page apart.
-            let pdf = frame.filter(|_| got.as_ref().is_some_and(crate::pdf::view::shows));
+            // So is what asks to be held apart from its origin.
+            let pdf = frame.filter(|_| apart || got.as_ref().is_some_and(crate::pdf::view::shows));
             if let Some((f, r)) = pdf.and_then(|f| Some((f, got.take()?))) {
                 crate::style::visit(Some(&h.base), &r.url);
                 crate::apart::hold(f, r);
@@ -2615,6 +2691,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             if far || pdf.is_some() {
                 kind = if far { "far" } else { "pdf" };
             }
+            let headers = got.as_ref().map(|r| r.headers.clone()).unwrap_or_default();
             if let Some(r) = got {
                 if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
                     crate::csp::frame_doc(doc, &r.url, &r.headers);
@@ -2650,6 +2727,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 }
             }
             if let Some(f) = frame {
+                let (flags, allow) = (crate::apart::denied(&h.dom, f).and(boxed), h.dom.element(f).filter(|e| e.tag == "iframe").and_then(|e| e.attr("allow")).unwrap_or(""));
+                crate::sandbox::frame_doc(doc, flags);
+                crate::policy::frame_doc(doc, h.dom.top(f), allow, &headers);
                 let at = h.dom.addresses.get(&doc).cloned().filter(|_| sent);
                 match apart {
                     true => crate::service::apart_doc(doc),
@@ -2771,7 +2851,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
         let _by = or_zero(a, 3, ctx).map(|d| crate::csp::hold(d as usize))?;
         Ok(match Url::parse(&at) {
-            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder() })),
+            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder(), standing: crate::sandbox::standing() })),
             _ => Value::from(0),
         })
     }));
@@ -2819,6 +2899,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     databases(&mut v);
     xmljs::natives(&mut v);
     audiopage::natives(&mut v);
+    bonds::natives(&mut v);
+    reach::natives(&mut v);
     services(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
@@ -2907,7 +2989,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__blobGet", |ctx, _, a| {
         let url = str_arg(a, 0, ctx)?;
-        let own = |u: &Url| host(|h| crate::workers::own_blob(u, &h.net().page.clone().unwrap_or_else(|| h.base.clone())));
+        let own = |u: &Url| host(|h| crate::workers::own_blob(u, crate::sandbox::origin(&h.net().page.clone().unwrap_or_else(|| h.base.clone()))));
         let Some((kind, bytes)) = Url::parse(&url).ok().filter(own).and_then(|_| crate::workers::blob(&url)) else { return Ok(NULL) };
         let b = buffer(bytes.to_vec(), ctx);
         Ok(array([s(&kind, ctx), b], ctx))
@@ -2960,10 +3042,17 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let p = ctx.parse(include_str!("webrtc.js").encode_utf16().collect(), "webrtc.js", how)?;
         ctx.run_script(p)
     }));
-    v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base)), ctx))));
+    fn among(url: &Url) -> Option<String> {
+        crate::sandbox::stranger(url, crate::sandbox::standing().top.as_ref())
+    }
+    v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| if crate::sandbox::opaque() { String::new() } else { crate::cookies::for_script_in(&h.base, among(&h.base).as_deref()) }), ctx))));
+    // __stranger() -> is this a frame of another site than the page's, which keeps its things apart?
+    v.push(("__stranger", |_, _, _| Ok(Value::from(crate::sandbox::opaque() || host(|h| among(&h.base)).is_some()))));
     v.push(("__setCookie", |ctx, _, a| {
         let text = str_arg(a, 0, ctx)?;
-        host(|h| crate::cookies::set_by_script(&h.base, &text));
+        if !crate::sandbox::opaque() {
+            host(|h| crate::cookies::set_by_script_in(&h.base, &text, among(&h.base).as_deref()));
+        }
         Ok(UNDEFINED)
     }));
     // __csp(kind, what, nonce, by script) -> whether the page's policy allows it
@@ -3151,6 +3240,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 h.forget_doc(n);
                 h.engines.remove(&n);
                 h.dom.addresses.remove(&n);
+                h.dom.scrolls.remove(&n);
+                h.dom.aims.remove(&n);
                 h.dom.frames.remove(&n);
             });
             crate::service::drop_frame(n);
@@ -3421,7 +3512,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), internals: None, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), internals: None, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None, resized: Vec::new(), rooms: HashMap::default() }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -3531,6 +3622,7 @@ impl Js {
     /// element. Must be called inside `enter`.
     pub fn frames(&mut self, top: &crate::layout::LBox) -> HashMap<NodeId, crate::frames::Shown> {
         let mut out = HashMap::default();
+        let mut rooms = HashMap::default();
         host(|h| {
             let docs: HashMap<NodeId, NodeId> = h.dom.frames.iter().map(|(d, f)| (*f, *d)).collect();
             let mut todo = Vec::new();
@@ -3540,6 +3632,7 @@ impl Js {
                     h.forget_doc(doc);
                 }
                 h.sizes.insert(doc, size);
+                rooms.insert(doc, size);
                 let first = h.dom.nodes[doc].children.iter().copied().find(|&c| h.dom.element(c).is_some());
                 let Some(first) = first else { continue };
                 h.rect_of(first);
@@ -3549,7 +3642,31 @@ impl Js {
                 out.insert(el, crate::frames::Shown::new(&h.dom, doc, root, tree, size, base));
             }
         });
+        let was = self.resized.len();
+        self.resized.extend(rooms.iter().filter(|(doc, size)| self.rooms.get(doc).is_some_and(|old| old != *size)).map(|r| *r.0));
+        self.rooms = rooms;
+        if self.resized.len() > was {
+            crate::loads::waker()();
+        }
         out
+    }
+
+    /// What is pointed at, pressed or has the focus in the document of a frame is another than before.
+    /// Answers whether that shows.
+    pub fn restyle_states(&mut self, dom: &Dom, doc: NodeId, nodes: &[NodeId]) -> bool {
+        let (Some(engine), Some(tree)) = (self.engines.get_mut(&doc), self.kept.styles.get_mut(&doc)) else { return false };
+        if tree.styles.len() != dom.nodes.len() || !self.kept.complete.contains(&doc) {
+            return false;
+        }
+        let size = self.kept.sizes.get(&doc).copied();
+        if let Some(s) = size {
+            crate::css::set_media_viewport(s.0, s.1);
+        }
+        let any = engine.state_changed(dom, tree, nodes);
+        if any {
+            self.kept.layouts.remove(&doc);
+        }
+        any
     }
 
     /// Work with the styles of a document in a frame. Must be called inside `enter`.
@@ -3603,6 +3720,7 @@ impl Js {
     pub fn next() -> Js {
         let mut js = READY.with(|r| r.borrow_mut().take()).unwrap_or_else(Js::new);
         js.start = Instant::now();
+        bonds::new_page();
         js
     }
 
@@ -3814,6 +3932,9 @@ impl Js {
     /// Run the timers that are due, for at most a few milliseconds. Returns how long until the
     /// next one, in ms, or None when no timer is waiting.
     pub fn pump(&mut self) -> Option<f64> {
+        for doc in std::mem::take(&mut self.resized) {
+            self.input("resize", Some(doc), 0.0, 0.0, "", 0);
+        }
         Some(self.call("__pump", &[])).filter(|v| v.is_num()).map(|v| v.as_num()).filter(|d| *d >= 0.0)
     }
 
@@ -3824,6 +3945,7 @@ impl Js {
             crate::apart::acted();
             crate::audio::acted();
             crate::clip::acted();
+            crate::apart::tell_acted();
         }
         if (kind, node) == ("scroll", None) {
             host(|h| h.window = y);
@@ -3835,16 +3957,28 @@ impl Js {
 
     /// Tell scripts of a message from the page around this one. Where time does not pass by itself,
     /// what comes of it is done at once. Must be called inside `enter`.
-    pub fn hear(&mut self, data: &crate::workers::Message, origin: &str, live: bool) {
+    pub fn hear(&mut self, data: &crate::workers::Message, origin: &str, from: &crate::apart::ways::Way, live: bool) {
         let items: Vec<Value> = data.1.iter().map(|b| buffer(b.clone(), &mut self.ctx)).collect();
         let buffers = array(items, &mut self.ctx);
-        let (text, origin) = (self.s(&data.0), self.s(origin));
-        self.call("__farMessage", &[text, buffers, origin]);
+        let (text, origin, from) = (self.s(&data.0), self.s(origin), self.s(&reach::written(from)));
+        self.call("__farMessage", &[text, buffers, origin, from]);
         let t = Instant::now();
         while !live && t.elapsed().as_secs() < 5 && self.call("__tick", &[]).is_num() {}
     }
 
     /// Go so many places back or on among those the document made.
+    /// To a place that the page around this one knows of.
+    pub fn to_place(&mut self, by: i32, url: &str, state: &str) {
+        let (url, state) = (self.s(url), self.s(state));
+        self.call("__place", &[Value::from(by as f64), url, state]);
+    }
+
+    /// To another part of the page.
+    pub fn to_part(&mut self, url: &Url) {
+        let to = self.s(url.as_str());
+        self.call("__part", &[to]);
+    }
+
     pub fn hop(&mut self, by: i32) {
         self.call("__hop", &[Value::from(by as f64)]);
     }

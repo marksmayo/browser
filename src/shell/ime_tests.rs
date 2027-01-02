@@ -146,7 +146,8 @@ fn what_the_page_ends_is_let_go_of() {
     let mut app = in_field();
     pre(&mut app, "n", None);
     until(&mut app, "the field to show it", |a| title(a).starts_with("n|"));
-    // A press in the field.
+    // A press in the field, and not where the last one was, or it would pick a word.
+    over(&mut app, 150.0, 20.0);
     click(&mut app, MouseButton::Left);
     until(&mut app, "the input method to be stopped", |a| a.ime.open.is_none());
     assert!(!app.ime.allowed);

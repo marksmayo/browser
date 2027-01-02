@@ -56,10 +56,14 @@ pub fn acted() {
     ACTED.with(|a| a.set(Some(Instant::now())));
 }
 
-/// Has the user only just done something to the page? A page in a frame of another origin is never
-/// let near the clipboard by itself.
+/// May the page write to the clipboard by itself? If the user has only just done something to it, and it is
+/// not denied that, as one in a frame of another origin is unless it is given it.
 pub fn just_acted() -> bool {
-    !crate::apart::framed() && ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING)
+    crate::policy::allows(0, "clipboard-write") && lately()
+}
+
+fn lately() -> bool {
+    ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING)
 }
 
 /// A new page knows nothing of what the last one was allowed.
@@ -181,7 +185,7 @@ pub fn ask() -> bool {
     if may_read() {
         return true;
     }
-    let can = just_acted() && (REAL.load(Ordering::Relaxed) || cfg!(test));
+    let can = crate::policy::allows(0, "clipboard-read") && !crate::sandbox::opaque() && lately() && (REAL.load(Ordering::Relaxed) || cfg!(test));
     WANTED.with(|w| w.set(w.get() || can));
     can
 }
@@ -191,7 +195,7 @@ pub fn wanted() -> bool {
 }
 
 pub fn may_read() -> bool {
-    !crate::apart::framed() && MAY_READ.with(|m| m.get())
+    crate::policy::allows(0, "clipboard-read") && MAY_READ.with(|m| m.get())
 }
 
 pub fn allow(yes: bool) {

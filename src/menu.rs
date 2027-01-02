@@ -82,6 +82,43 @@ pub enum Act {
     ReloadFrame,
     /// Show what is there in the developer tools.
     Inspect,
+    /// Have one of the words that may have been meant in place of a wrong one; or there are none.
+    Respell(u8),
+    NoWords,
+    /// Take a word for right from now on.
+    Learn,
+}
+
+/// A word that an entry is called by.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Word([u8; Word::MOST], u8);
+
+impl Word {
+    pub const MOST: usize = 60;
+    /// A word that is too long is none.
+    pub fn new(word: &str) -> Word {
+        let mut w = Word::default();
+        if let Some(room) = w.0.get_mut(..word.len()) {
+            room.copy_from_slice(word.as_bytes());
+            w.1 = word.len() as u8;
+        }
+        w
+    }
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.0[..self.1 as usize]).unwrap_or("")
+    }
+}
+
+impl Default for Word {
+    fn default() -> Word {
+        Word([0; Word::MOST], 0)
+    }
+}
+
+impl std::fmt::Debug for Word {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.text().fmt(f)
+    }
 }
 
 /// What the entries depend on: the tab on show and whatever has the focus.
@@ -118,13 +155,16 @@ pub struct State {
     pub prints: bool,
     /// The browser starts with the tabs it was closed with.
     pub continues: bool,
+    /// The word there is not in the dictionary, and these may have been meant.
+    pub slip: bool,
+    pub words: [Word; crate::spell::BEST],
     /// The page is being loaded, or waits for more that belongs to it.
     pub busy: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, goes: false, picture: false, drawn: false, sought: false, framed: false, frame: false, keeps: false, bar: false, app: false, prints: false, continues: false, busy: false }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, goes: false, picture: false, drawn: false, sought: false, framed: false, frame: false, keeps: false, bar: false, app: false, prints: false, continues: false, slip: false, words: Default::default(), busy: false }
     }
 }
 
@@ -141,8 +181,11 @@ pub fn zoomed(zoom: f32, by: i32) -> f32 {
 }
 
 impl Act {
-    pub fn label(self, st: &State) -> &'static str {
+    pub fn label(self, st: &State) -> &str {
         match self {
+            Act::Respell(i) => st.words.get(i as usize).map_or("", Word::text),
+            Act::NoWords => "No suggestions",
+            Act::Learn => "Add to dictionary",
             Act::NewTab => "New tab",
             Act::NewWindow => "New window",
             Act::NewPrivate => "New private window",
@@ -240,7 +283,7 @@ impl Act {
             Act::Help => "F1",
             // What opens a list says so where the others name their keys.
             Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
-            Act::Continue | Act::About | Act::OpenLink | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::SaveLink | Act::CopyLink | Act::OpenPicture | Act::SavePicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::CopyAddress | Act::InBrowser | Act::RemoveApp | Act::LookUp | Act::SavePage | Act::OpenFrame | Act::ReloadFrame | Act::Inspect => "",
+            Act::Continue | Act::About | Act::OpenLink | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::SaveLink | Act::CopyLink | Act::OpenPicture | Act::SavePicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::CopyAddress | Act::InBrowser | Act::RemoveApp | Act::LookUp | Act::SavePage | Act::OpenFrame | Act::ReloadFrame | Act::Inspect | Act::Respell(_) | Act::NoWords | Act::Learn => "",
         }
     }
 
@@ -267,6 +310,7 @@ impl Act {
             Act::SavePage => st.keeps,
             Act::OpenFrame => st.frame,
             Act::Keep => st.app,
+            Act::NoWords => false,
             _ => true,
         }
     }
@@ -319,6 +363,11 @@ pub fn lettered(key: &str) -> Option<usize> {
 /// selected text there, or with the page and its frame where there is none of these.
 pub fn context(st: &State, field: bool) -> Vec<Row> {
     let mut groups: Vec<Vec<Act>> = Vec::new();
+    if field && st.slip {
+        let words: Vec<Act> = (0..st.words.len() as u8).filter(|&i| !st.words[i as usize].text().is_empty()).map(Act::Respell).collect();
+        groups.push(if words.is_empty() { vec![Act::NoWords] } else { words });
+        groups.push(vec![Act::Learn]);
+    }
     if st.link {
         groups.push(vec![Act::OpenLink, Act::OpenLinkWindow, Act::OpenLinkPrivate]);
         groups.push(vec![Act::SaveLink, Act::CopyLink]);

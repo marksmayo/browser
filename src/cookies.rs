@@ -25,6 +25,9 @@ struct Cookie {
     /// 0 none, 1 lax, 2 strict.
     same_site: u8,
     created: i64,
+    /// The site among whose pages it was set by another, and is sent to that one again; empty for one
+    /// that a site set as itself.
+    part: String,
 }
 
 #[derive(Default)]
@@ -152,11 +155,11 @@ fn secure(url: &Url) -> bool {
 }
 
 /// Which cookie: one with the same of all these takes the place of another.
-type Key = (String, String, String, bool);
+type Key = (String, String, String, bool, String);
 
 impl Cookie {
     fn key(&self) -> Key {
-        (self.name.clone(), self.domain.clone(), self.path.clone(), self.host_only)
+        (self.name.clone(), self.domain.clone(), self.path.clone(), self.host_only, self.part.clone())
     }
 }
 
@@ -175,6 +178,7 @@ fn read(file: &Path) -> Option<(Vec<Cookie>, Vec<(String, i64, bool)>)> {
         http_only: c[7].as_bool().unwrap_or(true),
         same_site: c[8].as_u64().unwrap_or(1) as u8,
         created: c[9].as_i64().unwrap_or(0),
+        part: text(&c[10]),
     });
     let https = v["https"].as_array().into_iter().flatten().map(|h| (text(&h[0]), h[1].as_i64().unwrap_or(0), h[2].as_bool().unwrap_or(false)));
     Some((cookies.collect(), https.collect()))
@@ -236,7 +240,7 @@ impl Jar {
             .cookies
             .iter()
             .filter(|c| c.expires.is_some_and(|e| e > now))
-            .map(|c| serde_json::json!([c.name, c.value, c.domain, c.host_only, c.path, c.expires, c.secure, c.http_only, c.same_site, c.created]))
+            .map(|c| serde_json::json!([c.name, c.value, c.domain, c.host_only, c.path, c.expires, c.secure, c.http_only, c.same_site, c.created, c.part]))
             .collect();
         let https: Vec<serde_json::Value> = self.https.iter().filter(|h| h.1 > now).map(|h| serde_json::json!([h.0, h.1, h.2])).collect();
         serde_json::json!({ "cookies": cookies, "https": https }).to_string()
@@ -256,15 +260,16 @@ impl Jar {
 
     fn put(&mut self, c: Cookie) {
         self.changed.insert(c.key());
-        let old = self.cookies.iter().position(|o| o.name == c.name && o.domain == c.domain && o.path == c.path && o.host_only == c.host_only);
+        let old = self.cookies.iter().position(|o| o.name == c.name && o.domain == c.domain && o.path == c.path && o.host_only == c.host_only && o.part == c.part);
         let created = old.map_or(c.created, |i| self.cookies.remove(i).created);
         if c.expires.is_none_or(|e| e > now()) {
             self.cookies.push(Cookie { created, ..c });
             // Each site may keep only so many; the oldest go first.
             let last = self.cookies.len() - 1;
-            let domain = self.cookies[last].domain.clone();
-            if self.cookies.iter().filter(|c| c.domain == domain).count() > 180 {
-                if let Some(i) = self.cookies.iter().position(|c| c.domain == domain) {
+            let (domain, part) = (self.cookies[last].domain.clone(), self.cookies[last].part.clone());
+            let mine = |c: &Cookie| c.domain == domain && c.part == part;
+            if self.cookies.iter().filter(|c| mine(c)).count() > 180 {
+                if let Some(i) = self.cookies.iter().position(mine) {
                     let gone = self.cookies.remove(i);
                     self.changed.insert(gone.key());
                 }
@@ -319,7 +324,7 @@ fn parse(url: &Url, text: &str) -> Option<Cookie> {
         Some(0) | None => "/".to_string(),
         Some(i) => path[..i].to_string(),
     };
-    let mut c = Cookie { name: name.into(), value: value.into(), domain: host.clone(), host_only: true, path: default_path, expires: None, secure: false, http_only: false, same_site: 1, created: now() };
+    let mut c = Cookie { name: name.into(), value: value.into(), domain: host.clone(), host_only: true, path: default_path, expires: None, secure: false, http_only: false, same_site: 1, created: now(), part: String::new() };
     let mut age = None;
     for p in parts {
         let (k, v) = p.split_once('=').unwrap_or((p, ""));
@@ -376,10 +381,17 @@ fn parse(url: &Url, text: &str) -> Option<Cookie> {
 
 /// Take a `Set-Cookie` header from a response. `cross` if another site's page asked for it.
 pub fn set(url: &Url, text: &str, cross: bool) {
-    let Some(c) = parse(url, text) else { return };
+    set_in(url, text, cross, None);
+}
+
+/// The same for what is asked for among the pages of a site, `part`, by or from another: what is kept of
+/// that is kept for there alone, so that nobody is known again from one site to the next.
+pub fn set_in(url: &Url, text: &str, cross: bool, part: Option<&str>) {
+    let Some(mut c) = parse(url, text) else { return };
     if cross && c.same_site != 0 {
         return;
     }
+    c.part = part.unwrap_or("").into();
     let mut jar = JAR.lock().unwrap();
     jar.open();
     jar.put(c);
@@ -387,16 +399,22 @@ pub fn set(url: &Url, text: &str, cross: bool) {
 
 /// `document.cookie = text`.
 pub fn set_by_script(url: &Url, text: &str) {
-    let Some(c) = parse(url, text).filter(|c| !c.http_only) else { return };
+    set_by_script_in(url, text, None);
+}
+
+/// The same in a frame that is a stranger among the pages of `part`.
+pub fn set_by_script_in(url: &Url, text: &str, part: Option<&str>) {
+    let Some(mut c) = parse(url, text).filter(|c| !c.http_only && (part.is_none() || c.same_site == 0)) else { return };
+    c.part = part.unwrap_or("").into();
     let mut jar = JAR.lock().unwrap();
     jar.open();
     // What a server hid from scripts, scripts may not replace.
-    if !jar.cookies.iter().any(|o| o.http_only && o.name == c.name && o.domain == c.domain && o.path == c.path) {
+    if !jar.cookies.iter().any(|o| o.http_only && o.name == c.name && o.domain == c.domain && o.path == c.path && o.part == c.part) {
         jar.put(c);
     }
 }
 
-fn list(url: &Url, take: impl Fn(&Cookie) -> bool) -> String {
+fn list(url: &Url, part: Option<&str>, take: impl Fn(&Cookie) -> bool) -> String {
     let Some(host) = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else { return String::new() };
     let mut jar = JAR.lock().unwrap();
     jar.open();
@@ -405,7 +423,7 @@ fn list(url: &Url, take: impl Fn(&Cookie) -> bool) -> String {
     let mut found: Vec<&Cookie> = jar
         .cookies
         .iter()
-        .filter(|c| if c.host_only { c.domain == host } else { under(&host, &c.domain) })
+        .filter(|c| c.part == part.unwrap_or("") && if c.host_only { c.domain == host } else { under(&host, &c.domain) })
         .filter(|c| path_matches(url.path(), &c.path) && (!c.secure || secure(url)) && take(c))
         .collect();
     found.sort_by(|a, b| b.path.len().cmp(&a.path.len()).then(a.created.cmp(&b.created)));
@@ -415,7 +433,12 @@ fn list(url: &Url, take: impl Fn(&Cookie) -> bool) -> String {
 /// The `Cookie` header for a request. `cross` if another site's page makes it, and `safe` if it
 /// only takes the user to a page.
 pub fn header(url: &Url, cross: bool, safe: bool) -> String {
-    list(url, |c| !cross || c.same_site == 0 || (safe && c.same_site == 1))
+    header_in(url, cross, safe, None)
+}
+
+/// The same for a request made among the pages of the site `part`, by or to another.
+pub fn header_in(url: &Url, cross: bool, safe: bool, part: Option<&str>) -> String {
+    list(url, part, |c| !cross || c.same_site == 0 || (safe && c.same_site == 1))
 }
 
 /// The cookies an address is sent, for the developer tools: name, value, and what else each says.
@@ -424,7 +447,7 @@ pub fn shown(url: &Url) -> Vec<(String, String, String)> {
     let mut jar = JAR.lock().unwrap();
     jar.open();
     let now = now();
-    let mine = jar.cookies.iter().filter(|c| c.expires.is_none_or(|e| e > now) && if c.host_only { c.domain == host } else { under(&host, &c.domain) });
+    let mine = jar.cookies.iter().filter(|c| c.part.is_empty() && c.expires.is_none_or(|e| e > now) && if c.host_only { c.domain == host } else { under(&host, &c.domain) });
     mine.map(|c| {
         let mut more = vec![format!("{}{}", c.domain, c.path), c.expires.map_or("session".to_string(), |e| format!("{} days", ((e - now) as f64 / 86400.0).ceil()))];
         more.extend([(c.secure, "Secure"), (c.http_only, "HttpOnly"), (c.same_site == 1, "SameSite=Lax"), (c.same_site == 2, "SameSite=Strict")].iter().filter(|f| f.0).map(|f| f.1.to_string()));
@@ -438,7 +461,7 @@ pub fn shown(url: &Url) -> Vec<(String, String, String)> {
 pub fn write(url: &Url, at: &str, old: Option<&str>, new: Option<(&str, &str)>) -> Result<(), String> {
     let mut jar = JAR.lock().unwrap();
     jar.open();
-    let was = old.and_then(|old| jar.cookies.iter().find(|c| c.name == old && format!("{}{}", c.domain, c.path) == at).cloned());
+    let was = old.and_then(|old| jar.cookies.iter().find(|c| c.part.is_empty() && c.name == old && format!("{}{}", c.domain, c.path) == at).cloned());
     let made = match (new, &was) {
         (None, _) => None,
         (Some((name, value)), was) => {
@@ -459,7 +482,12 @@ pub fn write(url: &Url, at: &str, old: Option<&str>, new: Option<(&str, &str)>) 
 
 /// `document.cookie`.
 pub fn for_script(url: &Url) -> String {
-    list(url, |c| !c.http_only)
+    for_script_in(url, None)
+}
+
+/// The same in a frame that is a stranger among the pages of `part`.
+pub fn for_script_in(url: &Url, part: Option<&str>) -> String {
+    list(url, part, |c| !c.http_only && (part.is_none() || c.same_site == 0))
 }
 
 /// Take a `Strict-Transport-Security` header.

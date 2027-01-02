@@ -8,6 +8,7 @@
 use super::*;
 use crate::ime::{Preedit, Step};
 use crate::layout::LBox;
+use crate::select::How;
 
 const HOW: &str = "insertCompositionText";
 
@@ -48,7 +49,7 @@ pub(crate) fn mark(root: &mut LBox, node: NodeId, text: &str, now: Option<&Compo
 impl Page {
     /// What has the focus takes text from an input method. A field for a password does not.
     pub(crate) fn takes_text(&self) -> bool {
-        self.field().is_some_and(|f| self.writable(f) && !self.secret(f))
+        self.field().map_or_else(|| self.editing().is_some(), |f| self.writable(f) && !self.secret(f))
     }
 
     fn secret(&self, n: NodeId) -> bool {
@@ -61,6 +62,9 @@ impl Page {
             return;
         }
         self.check_composing();
+        if let Some(top) = self.editing().filter(|_| step != Step::End) {
+            return self.compose_rich(net, fonts, top, step);
+        }
         let old = self.caret();
         match step {
             Step::Preedit(p) => self.compose_in(net, fonts, p, false),
@@ -70,9 +74,44 @@ impl Page {
         self.tell_caret(net, fonts, old);
     }
 
+    /// Something is being put together in the page.
+    pub(crate) fn composes(&self) -> bool {
+        self.input.composing.is_some() || self.input.rich.is_some()
+    }
+
+    /// The same in an element whose content is edited: `compose` in edit.js does it, and tells of it.
+    fn compose_rich(&mut self, net: &mut Net, fonts: &mut Fonts, top: NodeId, step: Step) {
+        let (how, text) = match step {
+            Step::Preedit(p) => {
+                let units = |to: usize| p.text[..to].encode_utf16().count();
+                (p.part.map_or("compose -".to_string(), |(a, b)| format!("compose {},{}", units(a), units(b))), p.text.replace('\n', " "))
+            }
+            Step::Commit(text) => ("compose!".to_string(), text),
+            Step::End => return,
+        };
+        self.edit_rich(net, fonts, top, &how, &text);
+        self.input.rich = self.dom.editing.composing.as_ref().map(|c| c.host);
+        self.repaint = true;
+    }
+
+    /// Mark it in the text of a document.
+    pub(crate) fn mark_composing(&self, doc: NodeId, wanted: &mut crate::map::HashMap<NodeId, Vec<(usize, usize, How)>>) {
+        let Some(c) = self.dom.editing.composing.as_ref().filter(|c| c.node < self.dom.nodes.len() && self.dom.top(c.node) == doc && c.read(&self.dom) == c.text) else { return };
+        let all = wanted.entry(c.node).or_default();
+        all.push((c.from, c.to, How::Composed));
+        all.extend(c.part.filter(|p| p.0 < p.1).map(|(a, b)| (a, b.min(c.to), How::Converted)));
+    }
+
     /// Give up what is being put together if its field is no longer there for it, or a script has
     /// put something else in the field. What the field holds is left alone.
     pub(crate) fn check_composing(&mut self) {
+        if let Some(top) = self.input.rich {
+            if self.editing() != Some(top) || self.dom.editing.composing.as_ref().is_none_or(|c| c.read(&self.dom) != c.text) {
+                (self.input.rich, self.dom.editing.composing) = (None, None);
+                self.input.composed = true;
+                self.repaint = true;
+            }
+        }
         let Some(c) = &self.input.composing else { return };
         if self.field() != Some(c.node) || !self.writable(c.node) || forms::raw(&self.dom, c.node) != c.value {
             self.input.composing = None;
@@ -85,6 +124,10 @@ impl Page {
     /// together so far stays.
     pub(crate) fn end_composing(&mut self, net: &mut Net, fonts: &mut Fonts) {
         self.check_composing();
+        if let Some(top) = self.input.rich.take() {
+            self.send(net, fonts, "edit", Some(top), (0.0, 0.0), "compose.:");
+            (self.input.composed, self.repaint) = (true, true);
+        }
         let Some(c) = &self.input.composing else { return };
         let (n, text) = (c.node, c.text.clone());
         if self.most(n).is_some_and(|m| c.value.chars().count() > m) {
@@ -110,8 +153,8 @@ impl Page {
         self.repaint = true;
         self.root = None;
         // If all is as it was, there is nothing to undo.
-        if c.value == c.was.0 && self.input.undo.last().is_some_and(|u| u.0 == c.value) {
-            self.input.undo.pop();
+        if c.value == c.was.0 {
+            self.dom.editing.past.same(&c.value);
         }
     }
 
@@ -135,7 +178,7 @@ impl Page {
             }
             None if p.text.is_empty() => return,
             None if done => {
-                self.input.last_edit = "";
+                self.dom.editing.past.last = "";
                 self.edit(net, fonts, f, lo, hi, &p.text, "insertText");
                 return;
             }
@@ -150,11 +193,9 @@ impl Page {
         }
     }
 
-    /// Tell scripts of a change an input method makes in a field, or in an element whose content is
-    /// edited, around the change itself. `picked` is what was selected, if this is the first of it;
+    /// Tell scripts of a change an input method makes in a field, around the change itself. `picked` is what was selected, if this is the first of it;
     /// `done`, if it is the last. `put` takes out what is selected by then, puts the text there and
-    /// answers what of it went in, or nothing if there is no longer a place for it. (Between two
-    /// changes whoever calls this selects what the last one put there.)
+    /// answers what of it went in, or nothing if there is no longer a place for it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn compose_around(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, picked: Option<&str>, text: &str, done: bool, put: &mut dyn FnMut(&mut Page, &mut Net, &mut Fonts) -> Option<String>) {
         let at = (0.0, 0.0);
@@ -189,12 +230,12 @@ impl Page {
         let was = match self.input.composing.take() {
             Some(c) => c.was,
             None => {
-                self.input.undo.push((raw, self.dom.ui.caret));
-                self.input.undo.last().cloned()?
+                let was = (raw, self.dom.ui.caret);
+                self.dom.editing.past.keep(was.clone());
+                was
             }
         };
-        self.input.redo.clear();
-        self.input.last_edit = HOW;
+        self.dom.editing.past.go_on(HOW);
         let one_line = self.dom.tag(f) == "input";
         let mut add: Vec<char> = p.text.chars().filter(|c| !(one_line && *c == '\n')).collect();
         // While it is put together it may be longer than the field takes.
@@ -209,6 +250,7 @@ impl Page {
         self.dom.typed.insert(f);
         (self.dom.ui.caret, self.dom.ui.anchor) = (caret, caret);
         self.input.composing = Some(Composing { node: f, from: lo, len: add.len(), text: p.text.clone(), part, value, was });
+        self.typed_at(Some(crate::select::Point { node: f, at: caret }));
         self.value_changed(&[f]);
         Some(went)
     }

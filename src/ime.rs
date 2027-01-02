@@ -84,12 +84,20 @@ pub fn take() -> Option<Rect> {
     AT.with(|a| a.take())
 }
 
+/// Underline a piece of what is being put together. The list of what can be chosen from belongs to
+/// the part being converted, which has a strong line.
+pub fn under(c: &mut Canvas, r: Rect, strong: bool, ink: Color) {
+    c.fill_rect(r.0, r.3 - if strong { 2.0 } else { 1.0 }, r.2, r.3, ink);
+    if strong {
+        at(c, (r.0, r.1, r.0 + 1.0, r.3));
+    }
+}
+
 /// Underline what is being put together in a field of the page, the part being converted more
 /// strongly, and note where the caret is.
 pub fn mark(c: &mut Canvas, f: &Field, (ox, oy): (f32, f32), ink: Color) {
     for (r, strong) in &f.composed {
-        let thick = if *strong { 2.0 } else { 1.0 };
-        c.fill_rect(r.0 + ox, r.3 + oy - thick, r.2 + ox, r.3 + oy, ink);
+        under(c, (r.0 + ox, r.1 + oy, r.2 + ox, r.3 + oy), *strong, ink);
     }
     let (x, y, h) = f.spot.unwrap_or(f.caret);
     at(c, (x + ox, y + oy, x + ox + 1.0, y + oy + h));

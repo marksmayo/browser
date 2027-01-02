@@ -330,7 +330,7 @@ fn in_a_frame_it_answers_nothing() {
     // A thread of its own, as a frame of another origin has: what is set here stays set.
     std::thread::spawn(|| {
         held::install(&file("g.zip", &package("Guarded", "1", "guard@x.example"))).unwrap();
-        crate::apart::set_above(vec![Url::parse("https://evil.example/").unwrap()], crate::apart::Away::Usual);
+        crate::apart::set_above(vec![Url::parse("https://evil.example/").unwrap()]);
         let mut p = Open::at(ADDRESS);
         assert_eq!((p.ask("typeof __swish"), p.text(".e")), ("undefined".to_string(), String::new()));
         assert_eq!(ask(&Url::parse(ADDRESS).unwrap(), "{\"ask\":\"list\"}"), "{}");

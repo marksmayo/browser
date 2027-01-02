@@ -41,6 +41,8 @@ pub struct Page {
     pub root: Option<LBox>,
     pub height: f32,
     pub canvas_bg: Color,
+    /// What the page itself has for that, which may let through what is behind the frame it is in; and is it dark?
+    pub(crate) own_bg: (Color, bool),
     pub timing: Timing,
     laid_out_for: (f32, f32),
     /// The script engine of a page that stays alive in a window.
@@ -83,7 +85,7 @@ pub struct Page {
     pub(crate) hunt: Option<crate::find::Hunt>,
     /// What is marked in the page, and what that was worked out from.
     #[allow(clippy::type_complexity)]
-    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64), Rc<crate::select::Marks>)>,
+    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64, (Option<NodeId>, (u64, bool))), Rc<crate::select::Marks>)>,
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
@@ -101,6 +103,8 @@ pub struct Page {
     /// The user is to be asked for files, for this input.
     pub pending_ask: Option<crate::files::Ask>,
     pub(crate) choosing: Option<NodeId>,
+    /// Files and folders that were dropped at a place, which wait for the user to agree.
+    pub pending_folders: Option<((f32, f32), Vec<std::path::PathBuf>)>,
     /// What files are held over.
     pub(crate) dragged: Option<NodeId>,
 }
@@ -241,6 +245,8 @@ impl Page {
     fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, stay: bool) -> Result<Page, Option<crate::downloads::Kept>> {
         let t = Instant::now();
         let from = net.page.take();
+        // Who goes somewhere from a page that is in no frame is the user.
+        net.opaque &= crate::apart::framed();
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
@@ -258,6 +264,11 @@ impl Page {
             Err(e) => (0, Some(e.clone())),
         };
         net.sender = None;
+        // A frame that may not keep files, or a tab that one opened, stays where it is.
+        if stay && crate::sandbox::given().has(crate::sandbox::Flags::DOWNLOADS) && got.as_ref().is_ok_and(crate::downloads::wanted) {
+            net.page = from;
+            return Err(Some(crate::downloads::Kept::not()));
+        }
         // A file to keep is no page: where there is one on show, it stays.
         let kept = got.as_ref().ok().filter(|r| crate::downloads::wanted(r)).map(crate::downloads::keep);
         if let (Some(Ok(k)), true) = (&kept, stay) {
@@ -267,11 +278,21 @@ impl Page {
         // A PDF is shown by the viewer built in: a page of the browser's own making, which the
         // policy sent with the file was not written for.
         let pdf = kept.is_none() && got.as_ref().is_ok_and(crate::pdf::view::shows);
+        // Its scripts would not run in a sandbox, and Chrome shows none there either.
+        let boxed = pdf && crate::sandbox::given() != Default::default();
         let own = pdf || kept.is_some() || got.is_err();
-        crate::csp::arriving(got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers));
+        let headers: &[(String, String)] = got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers);
+        crate::csp::arriving(headers);
+        crate::policy::arriving(headers);
         crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
+        let last = net.refer;
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
+        // What no server sent is held to what the one that made it is.
+        if let Some((held, refer)) = crate::apart::handed_on(last).filter(|_| got.as_ref().is_ok_and(|r| matches!(r.url.scheme(), "about" | "data" | "blob")) && !pdf) {
+            crate::csp::arriving_from(held);
+            net.refer = refer;
+        }
         // Of a page whose load was stopped half-way, the markup that came is all there is.
         crate::halt::set_short(got.as_ref().is_ok_and(|r| r.headers.iter().any(|h| h.0 == crate::net::CUT)));
         let mut xml = None;
@@ -281,6 +302,7 @@ impl Page {
                 Some(Err(e)) => (crate::downloads::failed_page(&r.url, &e), r.url),
                 None => unreachable!(),
             },
+            Ok(r) if boxed => ("<!DOCTYPE html><title>PDF</title><p style='font-family:sans-serif'>A PDF is not shown in a frame with a sandbox.".into(), r.url),
             Ok(r) if pdf => (crate::pdf::view::page(&r, fonts), r.url),
             Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
             // A picture gone to by itself is shown in a page made for it.
@@ -350,6 +372,9 @@ impl Page {
         let mut timing = Timing::default();
         crate::halt::arrive();
         fonts.new_page();
+        crate::sandbox::new_page(url, net.top.as_ref(), crate::csp::arriving_sandbox());
+        net.opaque = crate::sandbox::opaque();
+        crate::policy::new_page(&crate::sandbox::origin(url));
         crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
@@ -398,6 +423,7 @@ impl Page {
             root: None,
             height: 0.0,
             canvas_bg: Color::WHITE,
+            own_bg: (Color::TRANSPARENT, false),
             timing,
             laid_out_for: (0.0, 0.0),
             js,
@@ -413,6 +439,7 @@ impl Page {
             pending_keep: Vec::new(),
             pending_ask: None,
             choosing: None,
+            pending_folders: None,
             dragged: None,
             pending_scroll: scrolled,
             pending_history: None,
@@ -478,6 +505,7 @@ impl Page {
         self.far_news();
         let (came, seen) = crate::webfont::news(fonts);
         self.repaint |= seen;
+        self.repaint |= self.slips_news();
         if came {
             self.root = None;
             self.frames_stale = true;
@@ -529,7 +557,7 @@ impl Page {
         let mods = self.input.mods;
         // In a frame, places count from the frame's corner.
         let at = match node.filter(|&n| !self.dom.frames.is_empty() && self.dom.top(n) != Dom::ROOT) {
-            Some(_) => self.find(at.0, at.1).map_or(at, |(n, p)| (p.0, p.1 + self.told.0 - self.scroll_around(n))),
+            Some(n) => self.within(self.dom.top(n), at.0, at.1).map_or(at, |p| (p.0, p.1 + self.told.0 - self.scroll_around(n))),
             None => at,
         };
         let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (true, false) };
@@ -550,9 +578,9 @@ impl Page {
 
     /// Tell scripts of a message from the page around this one, which is in a frame of it. A page
     /// that keeps no time does at once all that comes of it.
-    pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str) {
+    pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str, from: &crate::apart::ways::Way) {
         let live = self.lives;
-        self.have(net, fonts, |js| js.hear(data, origin, live));
+        self.have(net, fonts, |js| js.hear(data, origin, from, live));
     }
 
     /// The load was stopped, or whatever the page was still waiting for: nothing more comes of it.
@@ -576,7 +604,7 @@ impl Page {
     }
 
     /// Have scripts do something, and see to what comes of it.
-    fn have(&mut self, net: &mut Net, fonts: &mut Fonts, what: impl FnOnce(&mut crate::js::Js)) {
+    pub(crate) fn have(&mut self, net: &mut Net, fonts: &mut Fonts, what: impl FnOnce(&mut crate::js::Js)) {
         let (_, vw, vh) = self.view;
         let ui = self.dom.ui.clone();
         let live = self.lives;
@@ -601,6 +629,7 @@ impl Page {
             return;
         }
         let now = self.now();
+        self.restyle_frames(nodes);
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
             engine.clock.now = now;
@@ -780,7 +809,7 @@ impl Page {
         self.look(net, fonts, |js| js.ask_tools(code))
     }
 
-    fn look(&mut self, net: &mut Net, fonts: &mut Fonts, ask: impl FnOnce(&mut crate::js::Js) -> Result<String, String>) -> Result<String, String> {
+    pub(crate) fn look(&mut self, net: &mut Net, fonts: &mut Fonts, ask: impl FnOnce(&mut crate::js::Js) -> Result<String, String>) -> Result<String, String> {
         let (_, vw, vh) = self.view;
         if self.js.is_none() {
             let (mut js, live) = (crate::js::Js::next(), self.lives);
@@ -983,6 +1012,7 @@ impl Page {
                 self.show_frames(net, fonts);
             }
             self.far_rooms();
+            self.hold_caret(net, fonts);
             return;
         }
         let t = Instant::now();
@@ -1069,11 +1099,13 @@ impl Page {
 
         // The canvas takes the root element's background, or the body's if the root has none.
         let html = self.dom.document_element(Dom::ROOT);
-        self.canvas_bg = if html.and_then(|h| styles.styles[h].as_ref()).is_some_and(|s| s.dark()) { Color::rgb(18, 18, 18) } else { Color::WHITE };
+        self.own_bg = (Color::TRANSPARENT, html.and_then(|h| styles.styles[h].as_ref()).is_some_and(|s| s.dark()));
+        self.canvas_bg = if self.own_bg.1 { Color::rgb(18, 18, 18) } else { Color::WHITE };
         let body = self.dom.find_tag("body").filter(|&b| self.dom.nodes[b].parent == html && self.dom.element(b).is_some_and(|e| e.ns.is_none()));
         for n in [html, body].into_iter().flatten() {
             if let Some(st) = &styles.styles[n] {
                 if st.background_color.a > 0 || !st.bg.images.is_empty() {
+                    self.own_bg.0 = st.background_color;
                     self.canvas_bg = self.canvas_bg.under(st.background_color);
                     break;
                 }
@@ -1088,6 +1120,7 @@ impl Page {
         self.show_frames(net, fonts);
         self.stick(self.view.0);
         self.far_rooms();
+        self.hold_caret(net, fonts);
     }
 
     /// Hold sticky boxes, those in frames too, in view in the window.
@@ -1111,10 +1144,14 @@ impl Page {
         let t = Instant::now();
         let (w, h) = canvas.size();
         let old = canvas.set_clip(0.0, top, w, h);
-        canvas.fill_rect(0.0, top, w, h, Color::WHITE);
-        canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
+        if canvas.clear {
+            canvas.fill_rect(0.0, top, w, h, self.own_bg.0);
+        } else {
+            canvas.fill_rect(0.0, top, w, h, Color::WHITE);
+            canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
+        }
         let now = self.now();
-        let marks = self.marks();
+        let marks = self.marks(fonts);
         self.reel = self.images.values().chain(self.bg_images.values().flatten()).filter_map(|i| i.changes(now)).reduce(f64::min);
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
@@ -1124,8 +1161,7 @@ impl Page {
             let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false, marks: &marks };
             p.paint(root);
         }
-        self.paint_popup(canvas, fonts, top - scroll_y);
-        self.paint_picker(canvas, fonts, top - scroll_y);
+        self.paint_floats(canvas, fonts, top - scroll_y);
         canvas.restore_clip(old);
         self.timing.paint_ms = ms(t);
         crate::devtools::took("Painting", "", t);
@@ -1157,7 +1193,7 @@ impl Page {
         let mut up = self.dom.up(n);
         while let Some(p) = up {
             up = self.dom.up(p);
-            let Some(root) = self.root.as_ref() else { return };
+            let Some((root, _)) = self.laid(self.dom.top(p)) else { return };
             let Some(b) = layout::box_of(root, p) else { continue };
             let Some(port) = b.port.filter(|_| b.style.overflow != crate::css::Overflow::Visible) else { continue };
             let (o, Some([r, _])) = (b.padding_box(), layout::rect_of(root, &self.dom, n)) else { continue };
@@ -1237,6 +1273,8 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let mut handlers = false;
     let off = crate::js::NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed);
     let base = crate::loads::base(dom, url);
+    // In a sandbox that allows none, the frames in the page are seen to all the same.
+    let mute = crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::SCRIPTS);
     // A page whose load was stopped before this runs the scripts that are here, up to the first that
     // is not: there the parser would have waited. It waits for the sheets before a script, too.
     let short = crate::halt::take_short();
@@ -1252,11 +1290,11 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             }
         }
         // An element may say in an attribute what is to be done when something happens to it.
-        if e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
+        if !mute && e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
             handlers = true;
         }
         // The documents in frames are loaded by the script engine, and so are the pages of other origins there.
-        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
+        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about") || crate::apart::denied(dom, n).has(crate::sandbox::Flags::ORIGIN)) {
             handlers = true;
         }
         // So are those in objects, which mostly hold pictures: these need no engine.
@@ -1267,7 +1305,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             handlers = true;
         }
         let drawing = e.ns.as_deref() == Some(crate::html::SVG_NS);
-        if e.tag != "script" || (e.ns.is_some() && !drawing) {
+        if mute || e.tag != "script" || (e.ns.is_some() && !drawing) {
             continue;
         }
         let kind = e.attr("type").or(e.attr("language")).unwrap_or("").trim().to_ascii_lowercase();

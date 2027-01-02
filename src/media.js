@@ -4,6 +4,9 @@
 (function (g, inner) {
   'use strict';
   const { N, ID, def, dispatch, Event, addTimer } = inner, A = N.audio;
+  // Does an element begin by itself? Not in a sandbox without leave for that, nor aloud where no noise is allowed.
+  const byItself = (el) => el.autoplay && !inner.barred(el.ownerDocument, 'automatic');
+  const aloud = (el) => of(el).muted || A('allowed', el.ownerDocument[ID]);
   const EMPTY = 0, IDLE = 1, LOADING = 2, NONE = 3;
   const illegal = () => { throw new TypeError('Illegal constructor'); };
   const fail = (name, msg) => { throw new DOMException(msg, name); };
@@ -121,7 +124,7 @@
     const m = of(el), turn = m.turn, url = !src.trim() ? null : N.resolve(src, el[ID]);
     if (url === null) { later(() => { if (m.turn === turn) bad(); }); return; }
     m.src = url;
-    const preload = (el.getAttribute('preload') || '').toLowerCase(), wanted = m.wanted || el.autoplay || !m.paused;
+    const preload = (el.getAttribute('preload') || '').toLowerCase(), wanted = m.wanted || byItself(el) || !m.paused;
     // With preload="none" nothing is got before somebody would hear it.
     if (preload === 'none' && !wanted) { m.net = IDLE; m.wait = () => { m.wait = null; m.net = LOADING; attempt(el, src, bad); }; say(el, 'suspend'); return; }
     if (!inner.cspAsk('media', url, null, false, el) || el.localName === 'video') { later(() => { if (m.turn === turn) bad(); }); return; }
@@ -145,7 +148,7 @@
       }
       if (to) seek(el, to);
       if (!m.paused) begin(el);
-      else if (el.autoplay && m.blocked && (m.muted || A('allowed'))) { m.paused = false; m.blocked = false; say(el, 'play'); begin(el); }
+      else if (byItself(el) && m.blocked && aloud(el)) { m.paused = false; m.blocked = false; say(el, 'play'); begin(el); }
       tell(el); draw(el);
     },
     turn(el, m, [num, what]) {
@@ -209,7 +212,7 @@
     load() { load(this); }
     play() {
       const m = of(this);
-      if (!m.muted && !A('allowed')) { later(() => draw(this)); return Promise.reject(new DOMException('a page may play sound once its user has done something in it', 'NotAllowedError')); }
+      if (!aloud(this)) { later(() => draw(this)); return Promise.reject(new DOMException('a page may play sound once its user has done something in it', 'NotAllowedError')); }
       if (m.error && m.error.code === 4) return Promise.reject(none());
       return new Promise((yes, no) => {
         m.plays.push([yes, no]);
@@ -249,7 +252,7 @@
     if (attr === undefined) m.inPage = true;
     if (attr === 'src' && el.hasAttribute('src')) load(el);
     else if (attr === undefined && !m.picked && (el.hasAttribute('src') || el.querySelector('source'))) load2(el);
-    else if (attr === 'autoplay' && el.autoplay && m.ready >= 3 && m.paused && m.blocked && (m.muted || A('allowed'))) { m.paused = false; m.blocked = false; say(el, 'play'); begin(el); }
+    else if (attr === 'autoplay' && byItself(el) && m.ready >= 3 && m.paused && m.blocked && aloud(el)) { m.paused = false; m.blocked = false; say(el, 'play'); begin(el); }
     else if (attr === 'loop') tell(el);
     if (el.localName === 'audio' && el.hasAttribute('controls')) controls(el);
   };

@@ -17,6 +17,8 @@ pub struct Canvas {
     pub scale: f32,
     /// Are letters drawn with the colours of a pixel apart? Not where what is behind them is not known yet.
     lcd: bool,
+    /// What is behind the page that is painted here shows where it has nothing.
+    pub clear: bool,
 }
 
 /// Paint a colour over a pixel; `a` is its alpha.
@@ -61,11 +63,11 @@ fn mix(old: u32, new: u32, a: u32) -> u32 {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: true }
+        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: true, clear: false }
     }
     /// A canvas with nothing on it.
     pub fn transparent(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: false }
+        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: false, clear: false }
     }
     /// Its size in the units the drawing functions take.
     pub fn size(&self) -> (f32, f32) {
@@ -1395,6 +1397,7 @@ impl<'a> Painter<'a> {
             crate::ime::mark(self.canvas, f, (self.ox, self.oy), st.color);
             self.canvas.restore_clip(old);
         }
+        self.edit_caret(b as *const LBox as *const (), st);
         // Content is cut to the inner edge of a rounded border.
         let inside = (on_canvas.0 + b.b[3], on_canvas.1 + b.b[0], on_canvas.2 - b.b[1], on_canvas.3 - b.b[2]);
         let inner = within(radii, b.b);
@@ -1476,6 +1479,9 @@ impl<'a> Painter<'a> {
                 self.paint(&f.root);
                 self.canvas_from = from;
                 (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.fading, self.grouping) = outer;
+                if let Some((_, r)) = f.bar() {
+                    self.canvas.fill_rect(x + r.0 + 2.0, y + r.1 + 2.0, x + r.2 - 2.0, y + r.3 - 2.0, Color { r: 128, g: 128, b: 128, a: 150 });
+                }
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);
@@ -1841,6 +1847,14 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The caret in what is edited, if it stands at this piece of the layout.
+    fn edit_caret(&mut self, at: *const (), st: &Style) {
+        let Some(((x, top, bottom), _)) = self.marks.caret.filter(|c| c.1.0 == at && !self.stencil) else { return };
+        let x = self.canvas.snap(x + self.ox);
+        crate::caret::draw(self.canvas, (x, top + self.oy, x + 1.0, bottom + self.oy), st.tint(Prop::CaretColor).unwrap_or(st.color));
+        crate::ime::at(self.canvas, (x, top + self.oy, x + 1.0, bottom + self.oy));
+    }
+
     /// A piece of text of which something is selected or was found: that has a colour of its own behind
     /// it, and for selected text the page may say more of how it looks (`::selection`).
     fn marked(&mut self, f: &Frag, text: &str, font: usize, marks: &[crate::select::Mark]) {
@@ -1848,7 +1862,7 @@ impl<'a> Painter<'a> {
         let st = &f.style;
         // Left to right, the stretches whose letters look otherwise, each with its style.
         let mut parts: Vec<(f32, f32, Option<std::rc::Rc<Style>>)> = vec![(f32::MIN, f32::MAX, None)];
-        for m in marks {
+        for m in marks.iter().filter(|m| !m.how.line()) {
             let (x0, x1) = crate::select::extent(f, m, self.fonts);
             let said = st.selection.as_deref().filter(|_| m.how == How::Selected);
             let back = match (m.how, said) {
@@ -1912,6 +1926,15 @@ impl<'a> Painter<'a> {
             }
             self.letters(f, text, font, None);
             self.canvas.restore_clip(old);
+        }
+        let under = f.y + self.oy + (self.fonts.face(font).ascent * f.style.font_size).round();
+        for m in marks.iter().filter(|m| m.how == How::Misspelt) {
+            let (x0, x1) = crate::select::extent(f, m, self.fonts);
+            self.canvas.wave(x0 + self.ox, x1 + self.ox, under + 2.5, 1.0, Color::rgb(225, 25, 25));
+        }
+        for m in marks.iter().filter(|m| matches!(m.how, How::Composed | How::Converted)) {
+            let (x0, x1) = crate::select::extent(f, m, self.fonts);
+            crate::ime::under(self.canvas, (x0 + self.ox, f.y + self.oy, x1 + self.ox, f.y + f.h + self.oy), m.how == How::Converted, st.color);
         }
     }
 
@@ -2206,6 +2229,7 @@ impl<'a> Painter<'a> {
                         if st.visibility != Visibility::Visible {
                             continue;
                         }
+                        self.edit_caret(f as *const Frag as *const (), st);
                         let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}{}", st.hyphen()));
                         let text = hyphened.as_ref().unwrap_or(text);
                         let marks = self.marks;

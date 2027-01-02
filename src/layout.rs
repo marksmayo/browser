@@ -1129,7 +1129,7 @@ impl<'a> Builder<'a> {
                     _ => st,
                 };
                 let mut b = match tag {
-                    "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
+                    "br" => return vec![LBox::new(st, crate::editing::mode(dom, node).map(|_| node), Kind::Br)],
                     "wbr" => return vec![LBox::new(st, Some(node), Kind::Text(BREAK.to_string()))],
                     "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
                     "object" if self.images.get(&node).is_some_and(|i| !i.refused) => {
@@ -1412,6 +1412,10 @@ impl<'a> Builder<'a> {
                         }
                         if let Some(ps) = self.styles.after.get(&node) {
                             b.children.extend(self.pseudo(node, ps));
+                        }
+                        // What is edited has room for a line though there is nothing in it.
+                        if crate::editing::is_host(dom, node) && crate::editing::is_empty(dom, node) {
+                            b.children.push(LBox::new(Rc::new(Style::inherit(&st)), Some(node), Kind::Br));
                         }
                         if let Some((m, own)) = marker {
                             if st.list_style_inside {
@@ -2116,14 +2120,15 @@ enum Item {
     Atomic(LBox),
     Float(LBox),
     Abs(LBox),
-    Br(Rc<Style>),
+    /// With the node, where a caret can stand on the line that it ends.
+    Br(Rc<Style>, Option<NodeId>),
 }
 
 fn flatten(children: Vec<LBox>, out: &mut Vec<Item>) {
     for c in children {
         match c.kind {
             Kind::Text(t) => out.push(Item::Text(t, c.style, c.node)),
-            Kind::Br => out.push(Item::Br(c.style)),
+            Kind::Br => out.push(Item::Br(c.style, c.node)),
             Kind::Inline if !c.out_of_flow() => {
                 out.push(Item::Start(c.style, c.node));
                 flatten(c.children, out);
@@ -3217,6 +3222,15 @@ impl<'a> Lay<'a> {
         self.new_band(ifc, fl);
     }
 
+    /// The end of a line that is edited is a piece of text with nothing in it, for the caret to stand at.
+    fn end_mark(&mut self, line: &mut Line, node: NodeId, st: &Rc<Style>, start: f32) {
+        let (asc, desc, font_asc, font_desc) = self.metrics(st);
+        let x = line.frags.last().map_or(start, |f| f.x + f.w);
+        let kind = FragKind::Text { text: String::new(), font: self.font_for(st) };
+        let style = st.clone();
+        line.frags.push(Frag { x, y: line.baseline - font_asc, w: 0.0, h: font_asc + font_desc, style, node: Some(node), kind, asc, desc, shift: 0.0, font_asc, valign: VAlignC::Baseline, inside: None });
+    }
+
     /// Boxes out of the flow start where they would have stood: in the line, or below it. `h` is its height.
     fn hang(&self, ifc: &mut Ifc, h: f32) {
         let start = ifc.left + ifc.off();
@@ -3575,9 +3589,13 @@ impl<'a> Lay<'a> {
                         }
                     }
                 }
-                Item::Br(s) => {
+                Item::Br(s, node) => {
                     Self::unhyphen(&mut ifc);
+                    let start = ifc.left + ifc.off();
                     self.finish_line(&mut ifc, fl, true);
+                    if let (Some(n), Some(line)) = (node, ifc.lines.last_mut()) {
+                        self.end_mark(line, n, &s, start);
+                    }
                     if s.clear != Clear::None {
                         ifc.y = ifc.y.max(fl.clear_y(s.clear));
                     }
