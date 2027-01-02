@@ -183,7 +183,7 @@ pub fn begins_word(hay: &str, word: &str) -> bool {
 }
 
 /// Text that fits on a line of the log: nothing in it that ends a line or a field.
-fn flat(s: &str) -> String {
+pub(super) fn flat(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 
@@ -350,7 +350,7 @@ impl History {
 
 // ---------------------------------------------------------------- bookmarks
 
-/// A bookmark, or (with no address) a folder of them.
+/// A bookmark, or (with no address) a folder of them, or a line between others.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Node {
     pub id: u64,
@@ -363,11 +363,22 @@ pub struct Node {
     pub tags: Vec<String>,
     /// What to type in the address field to go to it; empty for none.
     pub keyword: String,
+    /// It only keeps others apart: a separator.
+    pub rule: bool,
 }
 
 impl Node {
+    pub fn rule(added: i64) -> Node {
+        Node { rule: true, added, ..Node::default() }
+    }
+
     pub fn is_folder(&self) -> bool {
-        self.url.is_none()
+        self.url.is_none() && !self.rule
+    }
+
+    /// Is it a bookmark, and not a folder or a line?
+    pub fn is_mark(&self) -> bool {
+        self.url.is_some()
     }
 
     /// Is it a script, to be run in the page on show rather than gone to?
@@ -377,6 +388,9 @@ impl Node {
 
     /// What to call it where there is room for one line: its title, or failing that its address.
     pub fn label(&self) -> &str {
+        if self.rule {
+            return "Separator";
+        }
         if self.title.trim().is_empty() { self.url.as_deref().map(bare).unwrap_or("(no name)") } else { &self.title }
     }
 
@@ -402,6 +416,9 @@ impl Node {
     }
 
     fn to_json(&self) -> Value {
+        if self.rule {
+            return json!({ "id": self.id, "separator": true, "added": self.added });
+        }
         let mut v = json!({ "id": self.id, "title": self.title, "added": self.added });
         match &self.url {
             Some(u) => v["url"] = json!(u),
@@ -417,6 +434,10 @@ impl Node {
     }
 
     fn from_json(v: &Value) -> Option<Node> {
+        // (A Swish from before there were separators passes over them, as over anything it does not know.)
+        if v["separator"] == json!(true) {
+            return Some(Node { id: v["id"].as_u64()?, ..Node::rule(v["added"].as_i64().unwrap_or(0)) });
+        }
         let kids = match v.get("children") {
             Some(c) => c.as_array()?.iter().filter_map(Node::from_json).collect(),
             None => Vec::new(),
@@ -428,7 +449,7 @@ impl Node {
         // Files written before there were tags and keywords have neither.
         let tags = v["tags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let keyword = v["keyword"].as_str().unwrap_or("").to_string();
-        Some(Node { id: v["id"].as_u64()?, title: v["title"].as_str().unwrap_or("").to_string(), url, added: v["added"].as_i64().unwrap_or(0), kids, tags, keyword })
+        Some(Node { id: v["id"].as_u64()?, title: v["title"].as_str().unwrap_or("").to_string(), url, added: v["added"].as_i64().unwrap_or(0), kids, tags, keyword, rule: false })
     }
 }
 
@@ -488,7 +509,7 @@ impl Tree {
         let word = word.to_lowercase();
         let mut found = None;
         self.walk(|n, _, _| {
-            if found.is_none() && !word.is_empty() && n.keyword == word && !n.is_folder() && !n.is_script() {
+            if found.is_none() && !word.is_empty() && n.keyword == word && n.is_mark() && !n.is_script() {
                 found = Some(n);
             }
         });
@@ -516,7 +537,7 @@ impl Tree {
     /// How many bookmarks there are (folders are not counted).
     pub fn count(&self) -> usize {
         let mut n = 0;
-        self.walk(|k, _, _| n += !k.is_folder() as usize);
+        self.walk(|k, _, _| n += k.is_mark() as usize);
         n
     }
 
@@ -539,6 +560,11 @@ impl Tree {
         folder.kids.insert(at, Node { id, title: flat(title), url: url.map(str::to_string), added: now, ..Node::default() });
         self.next += 1;
         Some(id)
+    }
+
+    /// Put a separator in a folder: at a place in it, or at its end.
+    pub fn divide(&mut self, parent: u64, at: Option<usize>, now: i64) -> Option<u64> {
+        self.graft(parent, at, Node::rule(now))
     }
 
     /// Add a bookmark or a whole folder of them, as read from another browser or copied here: it
@@ -591,7 +617,7 @@ impl Tree {
         if id == BAR || id == OTHER {
             return false;
         }
-        let Some(n) = self.find_mut(id) else { return false };
+        let Some(n) = self.find_mut(id).filter(|n| !n.rule) else { return false };
         if let Some(t) = title {
             n.title = flat(t);
         }
@@ -603,7 +629,7 @@ impl Tree {
 
     /// Say what tags a bookmark has, written with commas between them.
     pub fn tag(&mut self, id: u64, tags: &str) -> bool {
-        let Some(n) = self.find_mut(id).filter(|n| !n.is_folder()) else { return false };
+        let Some(n) = self.find_mut(id).filter(|n| n.is_mark()) else { return false };
         n.tags = tags_of(tags);
         true
     }
@@ -611,7 +637,7 @@ impl Tree {
     /// Say what the keyword of a bookmark is. Another that had the same one loses it. A script gets none.
     pub fn set_keyword(&mut self, id: u64, word: &str) -> bool {
         let word: String = word.split_whitespace().collect::<String>().to_lowercase();
-        let Some(n) = self.find(id).filter(|n| !n.is_folder()) else { return false };
+        let Some(n) = self.find(id).filter(|n| n.is_mark()) else { return false };
         let word = if n.is_script() { String::new() } else { word };
         while let Some(other) = self.by_keyword(&word).map(|n| n.id).filter(|&o| o != id) {
             if let Some(o) = self.find_mut(other) {
@@ -625,13 +651,15 @@ impl Tree {
     }
 
     /// Put what a folder holds in order, folders first: by the names, by "date" (the latest
-    /// first), or by the address ("url").
+    /// first), or by the address ("url"). Separators stay, and what is between two of them too.
     pub fn sort(&mut self, folder: u64, by: &str) -> bool {
         let Some(f) = self.find_mut(folder) else { return false };
-        match by {
-            "date" => f.kids.sort_by_key(|k| (!k.is_folder(), std::cmp::Reverse(k.added))),
-            "url" => f.kids.sort_by_key(|k| (!k.is_folder(), bare(k.url.as_deref().unwrap_or(&k.title)).to_lowercase())),
-            _ => f.kids.sort_by_key(|k| (!k.is_folder(), k.label().to_lowercase())),
+        for part in f.kids.split_mut(|k| k.rule) {
+            match by {
+                "date" => part.sort_by_key(|k| (!k.is_folder(), std::cmp::Reverse(k.added))),
+                "url" => part.sort_by_key(|k| (!k.is_folder(), bare(k.url.as_deref().unwrap_or(&k.title)).to_lowercase())),
+                _ => part.sort_by_key(|k| (!k.is_folder(), k.label().to_lowercase())),
+            }
         }
         true
     }
@@ -907,7 +935,7 @@ impl Store {
             n.walk(0, &mut |k, _, _| lines.extend(k.url.clone()), 0);
         }
         if lines.is_empty() {
-            lines.extend(nodes.iter().map(|n| n.title.clone()));
+            lines.extend(nodes.iter().map(|n| if n.rule { "-".repeat(20) } else { n.title.clone() }));
         }
         self.clip = (nodes, lines.join("\n"));
         self.clip.1.clone()
@@ -1076,6 +1104,44 @@ impl Store {
     /// Forget the visits between two times.
     pub fn forget_between(&mut self, from: i64, to: i64) {
         self.forget(&format!("C\t{from}\t{to}\n"));
+    }
+
+    /// Put the visits that another browser knows of among those here. One that is here already, by
+    /// its place and its second, is not put here twice, nor one that is too old to be kept.
+    /// Answers how many came.
+    pub fn join(&mut self, past: &super::others::Past) -> Result<usize, String> {
+        let held = self.dir.as_deref().and_then(lock);
+        self.catch_up();
+        if self.unread {
+            return Err("The history here cannot be read just now, so nothing is added to it".to_string());
+        }
+        let h = &self.history;
+        let mut have: HashSet<(u64, i64)> = h.visits.iter().map(|v| (fnv(&h.places[v.place as usize].url), v.at)).collect();
+        let (mut lines, mut n, cutoff) = (String::new(), 0, Self::cutoff());
+        let mut come = vec![false; past.places.len()];
+        for &(place, at, how) in &past.visits {
+            let url = &past.places[place].0;
+            if at >= cutoff && have.insert((fnv(url), at)) {
+                lines.push_str(&format!("V\t{at}\t{}\t{url}\n", how.letter()));
+                come[place] = true;
+                n += 1;
+            }
+        }
+        for ((url, title), _) in past.places.iter().zip(come).filter(|p| p.1 && !p.0 .1.is_empty()) {
+            // What a place is called here stands.
+            if self.history.find(url).is_none_or(|p| p.title.is_empty()) {
+                lines.push_str(&format!("T\t{url}\t{}\n", flat(title)));
+            }
+        }
+        if n > 0 {
+            match &self.dir {
+                Some(dir) => append_held(dir, &lines).map_err(|e| format!("The history could not be written: {e}"))?,
+                None => self.history.take(&lines, cutoff),
+            }
+            self.catch_up();
+        }
+        drop(held);
+        Ok(n)
     }
 
     /// Bring in what an earlier Swish kept in `places.json`: whatever of it is not here already, as

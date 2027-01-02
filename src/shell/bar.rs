@@ -16,7 +16,9 @@
 //!
 //! A list (`Pop`) is a menu whose rows are made as it opens: the bookmarks of a folder (a folder
 //! in it opens another beside it), the places a tab has been, the tabs and windows closed lately,
-//! the places gone to lately. The rows of the window's own menus that end in "›" open one.
+//! the places gone to lately. The rows of the window's own menus that end in "›" open one. The list of
+//! where a tab has been opens from Back and Forward: with the other button, or with the button held
+//! (`Hold`), or drawn down, and then a row can be chosen by letting go on it.
 //!
 //! The tabs and windows closed lately, which Ctrl+Shift+T opens again, are seen to in `session`.
 
@@ -89,6 +91,7 @@ pub(super) enum Ctx {
     Edit,
     Delete,
     NewFolder,
+    Divide,
     Sort,
     Cut,
     Copy,
@@ -112,11 +115,13 @@ pub(super) struct Row {
     indent: f32,
     /// The bookmark or folder it stands for, whose menu the other button opens.
     node: Option<u64>,
+    /// The keys that do the same.
+    keys: &'static str,
 }
 
 impl Row {
     pub(super) fn new(label: &str, does: Does) -> Row {
-        Row { label: label.to_string(), does, icon: Icon::None, indent: 0.0, node: None }
+        Row { label: label.to_string(), does, icon: Icon::None, indent: 0.0, node: None, keys: "" }
     }
 
     pub(super) fn rule() -> Row {
@@ -134,11 +139,12 @@ impl Row {
 
     pub(super) fn place(url: &str, title: &str) -> Row {
         let label = if title.trim().is_empty() { places::store::bare(url).trim_end_matches('/') } else { title };
-        Row { label: label.to_string(), does: Does::Go(url.to_string()), icon: Icon::Site(url.to_string()), indent: 0.0, node: None }
+        Row { label: label.to_string(), does: Does::Go(url.to_string()), icon: Icon::Site(url.to_string()), indent: 0.0, node: None, keys: "" }
     }
 
     fn of(n: &Node) -> Row {
         match &n.url {
+            None if n.rule => Row { node: Some(n.id), ..Row::rule() },
             Some(_) if n.is_script() => Row { icon: Icon::Script, node: Some(n.id), ..Row::new(if n.title.trim().is_empty() { "A script" } else { &n.title }, Does::Script(n.id)) },
             Some(url) => Row { node: Some(n.id), ..Row::place(url, &n.title) },
             None => Row { icon: Icon::Folder, node: Some(n.id), ..Row::new(n.label(), Does::Folder(n.id)) },
@@ -214,6 +220,19 @@ enum Held {
     Page(String, String),
 }
 
+/// For how long Back or Forward is held before its list opens.
+const HOLD: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Back or Forward, with the button down on it.
+pub(super) struct Hold {
+    what: Hit,
+    pub since: std::time::Instant,
+    /// Where the pointer was, down the window.
+    from: f32,
+    /// Its list has opened.
+    open: bool,
+}
+
 /// What of the window was pressed.
 #[derive(Clone, Copy, PartialEq)]
 enum By {
@@ -269,6 +288,7 @@ pub(super) struct Places {
     /// The load of this tab with this number came to nothing: it is not a place been to.
     pub failed: Option<(usize, u64)>,
     press: Option<Press>,
+    pub hold: Option<Hold>,
     /// The part of the bar that has the keys: a bookmark by its number, then the chevron and the other bookmarks.
     pub keys: Option<usize>,
     last_click: Option<(std::time::Instant, (f32, f32), u32)>,
@@ -404,7 +424,7 @@ impl App {
             end -= lw + 4.0 * s;
             (end + 4.0 * s, end + 4.0 * s + lw)
         });
-        let widths: Vec<f32> = self.places.items.iter().map(|n| if n.title.trim().is_empty() && !n.is_folder() { 32.0 * s } else { self.fonts.measure(font, size_px, n.label()).min(150.0 * s) + 38.0 * s }).collect();
+        let widths: Vec<f32> = self.places.items.iter().map(|n| if n.rule { 11.0 * s } else if n.title.trim().is_empty() && !n.is_folder() { 32.0 * s } else { self.fonts.measure(font, size_px, n.label()).min(150.0 * s) + 38.0 * s }).collect();
         let total: f32 = widths.iter().map(|w| w + 2.0 * s).sum();
         // If they do not all fit, room is kept for the chevron.
         let room = if 6.0 * s + total > end { end - 30.0 * s } else { end };
@@ -524,10 +544,10 @@ impl App {
         self.places.items[laid.items.len()..].iter().map(Row::of).collect()
     }
 
-    /// The parts of the bar the keys go through, and where each begins.
+    /// The parts of the bar the keys go through, and where each begins. They pass over separators.
     fn bar_parts(&mut self) -> Vec<(At, f32)> {
         let laid = self.bar_laid();
-        let items = laid.items.iter().enumerate().map(|(i, r)| (At::Item(i), r.0));
+        let items = laid.items.iter().enumerate().filter(|(i, _)| !self.places.items[*i].rule).map(|(i, r)| (At::Item(i), r.0));
         items.chain(laid.more.map(|r| (At::More, r.0))).chain(laid.other.map(|r| (At::Other, r.0))).collect()
     }
 
@@ -615,7 +635,8 @@ impl App {
         let mut w = 0.0f32;
         for r in &rows {
             let extra = r.indent + if r.icon == Icon::None { 0.0 } else { 24.0 } + if matches!(r.does, Does::Folder(_)) { 18.0 } else { 0.0 };
-            w = w.max(self.fonts.measure(font, 13.0 * s, &r.label) + extra * s);
+            let keys = if r.keys.is_empty() { 0.0 } else { self.fonts.measure(font, 12.0 * s, r.keys) + 24.0 * s };
+            w = w.max(self.fonts.measure(font, 13.0 * s, &r.label) + keys + extra * s);
         }
         let w = (w + 28.0 * s).clamp(190.0 * s, 380.0 * s);
         let (cw, ch) = (self.canvas.w as f32, self.canvas.h as f32);
@@ -899,6 +920,7 @@ impl App {
             return vec![
                 Row::new("Bookmark this page\u{2026}", Does::Act(Act::Mark)),
                 Row::new("New folder\u{2026}", Does::Ctx(Ctx::NewFolder, BAR)),
+                Row::new("New separator", Does::Ctx(Ctx::Divide, BAR)),
                 paste(BAR),
                 Row::rule(),
                 Row::new("Show all bookmarks", Does::Act(Act::Bookmarks)),
@@ -907,14 +929,19 @@ impl App {
         };
         let id = n.id;
         let mut rows = if n.is_folder() {
-            let count = n.kids.iter().filter(|k| !k.is_folder() && !k.is_script()).count();
+            let count = n.kids.iter().filter(|k| k.is_mark() && !k.is_script()).count();
             vec![if count == 0 { Row::new("Open all", Does::Nothing) } else { Row::new(&format!("Open all ({count})"), Does::Ctx(Ctx::OpenAll, id)) }]
+        } else if n.rule {
+            Vec::new()
         } else if n.is_script() {
             vec![Row::new("Run in this page", Does::Ctx(Ctx::Run, id))]
         } else {
             vec![Row::new("Open", Does::Ctx(Ctx::Open, id)), Row::new("Open in new tab", Does::Ctx(Ctx::NewTab, id)), Row::new("Open in new window", Does::Ctx(Ctx::NewWindow, id)), Row::new("Open in private window", Does::Ctx(Ctx::Private, id))]
         };
-        rows.extend([Row::rule(), Row::new("Edit\u{2026}", Does::Ctx(Ctx::Edit, id)), Row::new("Delete", Does::Ctx(Ctx::Delete, id)), Row::rule(), Row::new("New folder\u{2026}", Does::Ctx(Ctx::NewFolder, id))]);
+        if !n.rule {
+            rows.extend([Row::rule(), Row::new("Edit\u{2026}", Does::Ctx(Ctx::Edit, id))]);
+        }
+        rows.extend([Row::new("Delete", Does::Ctx(Ctx::Delete, id)), Row::rule(), Row::new("New folder\u{2026}", Does::Ctx(Ctx::NewFolder, id)), Row::new("New separator", Does::Ctx(Ctx::Divide, id))]);
         if n.is_folder() {
             rows.push(Row::new("Sort by name", if n.kids.len() > 1 { Does::Ctx(Ctx::Sort, id) } else { Does::Nothing }));
         }
@@ -968,6 +995,13 @@ impl App {
                 places::remove(&[id]);
                 self.notice = Some((format!("\u{201c}{}\u{201d} was deleted: Undo on the bookmarks page puts it back", node.label()), std::time::Instant::now()));
             }
+            // After what the menu is for; that of the bar itself puts one at its end.
+            Ctx::Divide => {
+                places::change(|t, now| {
+                    let (folder, at) = t.parent_of(id).map_or((BAR, None), |(p, i)| (p, Some(i + 1)));
+                    t.divide(folder, at, now)
+                });
+            }
             Ctx::NewFolder => {
                 let into = if node.is_folder() { id } else { parent };
                 if let Some(new) = places::change(|t, now| t.add(into, None, "New folder", None, now)).flatten() {
@@ -979,19 +1013,58 @@ impl App {
         self.places_tick();
     }
 
+    /// Is the list of where the tab has been to open, as Back or Forward is being held? Answers
+    /// when to look again.
+    pub(super) fn hold_tick(&mut self) -> Option<std::time::Instant> {
+        let h = self.places.hold.as_ref().filter(|h| !h.open)?;
+        let (what, due) = (h.what, h.since + HOLD);
+        if std::time::Instant::now() < due {
+            return Some(due);
+        }
+        if self.hit(self.cursor.0, self.cursor.1) == what { self.hold_open() } else { self.places.hold = None }
+        None
+    }
+
+    fn hold_open(&mut self) {
+        if let Some(h) = &mut self.places.hold {
+            h.open = true;
+            let back = h.what == Hit::Back;
+            self.hist_open(back, false);
+        }
+    }
+
+    /// Open the list of the places the tab can go back to, or on to, if there are any.
+    fn hist_open(&mut self, back: bool, first: bool) {
+        let rows = self.hist_rows(back);
+        if !rows.is_empty() {
+            let x = if self.app.is_some() { 4.0 * self.scale } else { self.buttons().0[!back as usize] - 15.0 * self.scale };
+            self.pop_open(rows, (x, self.bar_span().0), first);
+        }
+    }
+
     /// The places the tab can go back to, or on to: the nearest first.
     fn hist_rows(&self, back: bool) -> Vec<Row> {
         let tab = &self.tabs[self.active];
         let range: Vec<usize> = if back { (0..tab.hist_pos).rev().collect() } else { (tab.hist_pos + 1..tab.history.len()).collect() };
-        range
+        if range.is_empty() {
+            return Vec::new();
+        }
+        let mut rows: Vec<Row> = range
             .into_iter()
             .take(16)
             .map(|i| {
                 let url = tab.history[i].as_str();
-                let title = places::peek(|s| s.history.find(url).map(|p| p.title.clone())).flatten().unwrap_or_default();
+                // As it was called when it was here; or as the history has it, for a tab that was brought back.
+                let title = tab.title_at(i).map(str::to_string).or_else(|| places::peek(|s| s.history.find(url).map(|p| p.title.clone())).flatten()).unwrap_or_default();
                 Row { does: Does::Hist(i as isize - tab.hist_pos as isize), ..Row::place(url, &title) }
             })
-            .collect()
+            .collect();
+        rows[0].keys = if back { Act::Back.keys() } else { Act::Forward.keys() };
+        // An app's window has no place for the browser's own pages.
+        if self.app.is_none() {
+            rows.extend([Row::rule(), Row { keys: Act::History.keys(), ..Row::new("Show all history", Does::Page("about:history")) }]);
+        }
+        rows
     }
 
     fn recent_rows() -> Vec<Row> {
@@ -1254,7 +1327,7 @@ impl App {
     fn bubble_folders(&mut self) {
         let Some((id, n)) = self.places.bubble.as_ref().map(|b| (b.id, b.fields.len())) else { return };
         let Some(r) = self.bubble_rect(n) else { return };
-        let rows: Vec<Row> = places::with(|s| s.tree.folders()).into_iter().filter(|f| f.0 != id).map(|(fid, title, depth)| Row { label: title, does: Does::Pick(fid), icon: Icon::Folder, indent: depth as f32 * 14.0, node: None }).collect();
+        let rows: Vec<Row> = places::with(|s| s.tree.folders()).into_iter().filter(|f| f.0 != id).map(|(fid, title, depth)| Row { label: title, does: Does::Pick(fid), icon: Icon::Folder, indent: depth as f32 * 14.0, node: None, keys: "" }).collect();
         let bubble = self.places.bubble.take();
         self.pop_open(rows, (r.0, r.3 + 2.0 * self.scale), true);
         self.places.bubble = bubble;
@@ -1428,6 +1501,13 @@ impl App {
                         return self.drag_over();
                     }
                 }
+                // Drawn down, Back and Forward open their lists at once.
+                if let Some(h) = self.places.hold.as_ref().filter(|h| !h.open) {
+                    if at.1 > h.from + 8.0 * self.scale {
+                        self.cursor = at;
+                        self.hold_open();
+                    }
+                }
                 if !self.places.pops.is_empty() {
                     self.cursor = at;
                     return self.pops_hover();
@@ -1447,6 +1527,7 @@ impl App {
                 // Whatever was being dragged was let go where the window did not hear of it.
                 self.places.line.dragging = false;
                 self.places.press = None;
+                self.places.hold = None;
                 self.places.keys = None;
                 let (x, y) = self.cursor;
                 let hit = self.hit(x, y);
@@ -1493,6 +1574,18 @@ impl App {
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
                 self.places.line.dragging = false;
+                if let Some(h) = self.places.hold.take() {
+                    let (hit, aside) = (self.hit(self.cursor.0, self.cursor.1), self.mods.control_key());
+                    let by = if h.what == Hit::Back { -1 } else { 1 };
+                    match hit {
+                        // Let go on a row of the list that came up under it, it chooses that.
+                        Hit::Place(At::Pop(level, Some(row))) if h.open => self.pop_choose(level, row, aside),
+                        hit if hit == h.what && !h.open => if aside { self.hist_aside(by) } else { self.go(by) },
+                        _ => {}
+                    }
+                    self.redraw();
+                    return true;
+                }
                 let Some(press) = self.places.press.take() else { return false };
                 let aside = self.mods.control_key();
                 // The page has the press of a link, so it hears of its end as well.
@@ -1527,6 +1620,7 @@ impl App {
                 self.pops_close();
                 self.drop_close();
                 self.places.press = None;
+                self.places.hold = None;
                 self.places.line.dragging = false;
                 false
             }
@@ -1576,13 +1670,8 @@ impl App {
                 return false;
             }
             (Hit::Back | Hit::Forward, MouseButton::Middle) => self.hist_aside(if hit == Hit::Back { -1 } else { 1 }),
-            (Hit::Back | Hit::Forward, MouseButton::Right) => {
-                let rows = self.hist_rows(hit == Hit::Back);
-                if !rows.is_empty() {
-                    let x = if self.app.is_some() { 4.0 * self.scale } else { self.buttons().0[(hit == Hit::Forward) as usize] - 15.0 * self.scale };
-                    self.pop_open(rows, (x, self.bar_span().0), false);
-                }
-            }
+            (Hit::Back | Hit::Forward, MouseButton::Right) => self.hist_open(hit == Hit::Back, false),
+            (Hit::Back | Hit::Forward, MouseButton::Left) => self.places.hold = Some(Hold { what: hit, since: std::time::Instant::now(), from: y, open: false }),
             (Hit::Place(At::Item(i)), _) => {
                 let Some(node) = self.places.items.get(i).cloned() else { return true };
                 let laid = self.bar_laid();
@@ -1648,11 +1737,7 @@ impl App {
                     self.mark_page();
                 }
             }
-            "back" => {
-                let rows = self.hist_rows(true);
-                let at = (self.buttons().0[0] - 15.0 * self.scale, self.bar_span().0);
-                self.pop_open(rows, at, true);
-            }
+            "back" => self.hist_open(true, true),
             _ => return false,
         }
         true
@@ -1698,8 +1783,7 @@ impl App {
             Held::Mark(n) => Some(n.id),
             Held::Page(..) => None,
         });
-        let shown = laid.items.len();
-        let keys = self.places.keys.map(|k| if k < shown { At::Item(k) } else if k == shown && laid.more.is_some() { At::More } else { At::Other });
+        let keys = self.places.keys.and_then(|k| self.bar_parts().get(k).map(|p| p.0));
         // What a part of the bar stands on: where the keys are and where something dragged would go, more strongly than under the pointer.
         let under = |at: At, held: bool| {
             if spot == Some(Mark::Into(at)) || keys == Some(at) { Some(EMBER_TINT) } else { (hover == Some(at) || held).then_some(PAPER_HOVER) }
@@ -1711,6 +1795,10 @@ impl App {
                 rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, col);
             }
             match &node.url {
+                None if node.rule => {
+                    c.fill_rect(((x0 + x1) / 2.0).round(), top + 7.0 * s, ((x0 + x1) / 2.0).round() + s.max(1.0), bottom - 7.0 * s, FAINT);
+                    continue;
+                }
                 Some(_) if node.is_script() => script_icon(c, &mut self.fonts, bold, x0 + 8.0 * s, mid - 8.0 * s, s),
                 Some(url) => site_icon(c, &mut self.fonts, bold, url, x0 + 8.0 * s, mid - 8.0 * s, s),
                 None => folder_icon(c, x0 + 8.0 * s, mid - 8.0 * s, s),
@@ -1846,9 +1934,14 @@ impl App {
                     x += 24.0 * s;
                 }
                 let folder = matches!(row.does, Does::Folder(_));
-                let old = c.set_clip(x0, top, x1 - if folder { 24.0 } else { 10.0 } * s, bottom);
+                let aside = if row.keys.is_empty() { 10.0 * s } else { self.fonts.measure(font, 12.0 * s, row.keys) + 24.0 * s };
+                let old = c.set_clip(x0, top, x1 - if folder { 24.0 * s } else { aside }, bottom);
                 c.text(&mut self.fonts, font, size_px, x, mid + size_px * 0.36, &row.label, if row.chosen() { TEXT } else { FAINT }, 0.0);
                 c.restore_clip(old);
+                if !row.keys.is_empty() {
+                    let w = self.fonts.measure(font, 12.0 * s, row.keys);
+                    c.text(&mut self.fonts, font, 12.0 * s, x1 - 14.0 * s - w, mid + 12.0 * s * 0.36, row.keys, MUTED, 0.0);
+                }
                 if folder {
                     let cx = x1 - 16.0 * s;
                     line(c, (cx - 2.0 * s, mid - 4.0 * s), (cx + 2.0 * s, mid), 1.5 * s, MUTED);

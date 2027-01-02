@@ -6,10 +6,12 @@
 //! own, which needs nothing of the store, and the store is read meanwhile on another.
 use url::Url;
 
+pub mod others;
 pub mod pages;
 pub mod plist;
 pub mod port;
 pub mod session;
+pub mod sqlite;
 pub mod store;
 
 pub use store::{How, Node, Offer, Store, Tree, BAR, OTHER};
@@ -350,6 +352,29 @@ pub fn copy(ids: &[u64], cut: bool) -> String {
 /// Said when a bookmark that is a script was chosen with no page for it on show.
 pub const NO_PAGE: &str = "This bookmark is a script: it runs only in a web page, and there is none in this tab";
 
+/// Bring in the history that another browser keeps in a file. Answers what to tell the user.
+pub fn bring_history(path: &std::path::Path, from: &str) -> String {
+    if private() {
+        return "A private window adds nothing to the history".to_string();
+    }
+    let now = crate::cookies::now();
+    // (A time a little ahead is only a clock that was; one further ahead would be the latest for ever.)
+    let past = match others::read_file(path, now - store::KEEP_DAYS * store::DAY, now + 3600) {
+        Ok(past) => past,
+        Err(e) => return e,
+    };
+    let many = |n: usize| if n == 1 { "1 visit".to_string() } else { format!("{n} visits") };
+    let old = if past.older > 0 { format!(". {} from more than {} days ago left out: that is longer than visits are kept here", many(past.older), store::KEEP_DAYS) } else { String::new() };
+    let said = match with(|s| s.join(&past)) {
+        Ok(0) if past.visits.is_empty() => format!("There are no visits to bring in from {from}{old}"),
+        Ok(0) => format!("Every visit in {from} is here already{old}"),
+        Ok(n) => format!("{} came in from {from}{old}", many(n)),
+        Err(e) => e,
+    };
+    touch();
+    said
+}
+
 /// May a bookmark that is a script run in the page at an address? Only in a page of the web (or a
 /// file of the user's): never in one of the browser's own, nor in an extension's.
 pub fn runs_in(url: &Url) -> bool {
@@ -394,7 +419,7 @@ pub fn choose() {
     *asked = Asked::Waiting;
     drop(asked);
     let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(|| {
-        let chose = crate::shell::choose_file("Import bookmarks", "Bookmarks|*.html;*.htm;*.json;*.jsonlz4;*.plist;Bookmarks;*.bak");
+        let chose = crate::shell::choose_file("Import bookmarks", "Bookmarks|*.html;*.htm;*.json;*.jsonlz4;*.sqlite;*.plist;Bookmarks;*.bak");
         answer(chose);
     });
     if spawned.is_err() {

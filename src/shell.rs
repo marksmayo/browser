@@ -921,6 +921,19 @@ impl App {
                     }
                 }
             }
+            Note::Rewritten => {
+                let tab = &mut self.tabs[i];
+                tab.rewritten();
+                (tab.scroll, tab.sent.0, tab.found) = (0.0, 0.0, (0, 0));
+                (tab.reader, tab.offer, tab.would_listen, tab.filling) = (false, None, None, false);
+                tab.title.clear();
+                if active {
+                    self.asking = None;
+                }
+                if self.tabs[i].find.as_ref().is_some_and(|b| !b.text.is_empty()) {
+                    self.seek_in(i, 0);
+                }
+            }
             Note::Failed { id } => self.places.failed = Some((i, id)),
             Note::Notice(text) => {
                 self.notice = Some((text, std::time::Instant::now()));
@@ -948,6 +961,7 @@ impl App {
                         crate::places::name(&frame.url, &frame.title);
                     }
                     tab.title = frame.title.clone();
+                    tab.called(&frame.title);
                     tab.url = Some(frame.url.clone());
                 }
                 tab.frame = Some(frame);
@@ -1783,8 +1797,9 @@ impl App {
                     (MouseButton::Left, Hit::Tab(i)) => self.switch_tab(i),
                     (MouseButton::Left, Hit::TabClose(i)) | (MouseButton::Middle, Hit::Tab(i)) | (MouseButton::Middle, Hit::TabClose(i)) => return self.close_tab(i),
                     (MouseButton::Left, Hit::NewTab) => self.new_tab(),
-                    (MouseButton::Left, Hit::Back) | (MouseButton::Back, _) => self.go(-1),
-                    (MouseButton::Left, Hit::Forward) | (MouseButton::Forward, _) => self.go(1),
+                    // (The buttons of the toolbar go as they come up: held, they open a list. See `bar`.)
+                    (MouseButton::Back, _) => self.go(-1),
+                    (MouseButton::Forward, _) => self.go(1),
                     (MouseButton::Left, Hit::Reload) if self.tabs[self.active].busy() => self.stop(),
                     (MouseButton::Left, Hit::Reload) if self.tabs[self.active].just_there() => {}
                     (MouseButton::Left, Hit::Reload) => self.reload(),
@@ -2012,6 +2027,7 @@ impl ApplicationHandler for App {
         let due = self.session_tick();
         let held = self.files_tick();
         let blink = self.blink();
+        let hold = self.hold_tick();
         self.ime_tick();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
@@ -2022,7 +2038,7 @@ impl ApplicationHandler for App {
             el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(50)));
         } else {
             // Whichever is due first: the window to be written down, or the caret to come or go.
-            el.set_control_flow(due.into_iter().chain(blink).min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+            el.set_control_flow(due.into_iter().chain(blink).chain(hold).min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
     }
 }

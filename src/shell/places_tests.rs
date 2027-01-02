@@ -109,7 +109,7 @@ fn the_bookmarks_bar_holds_bookmarks_and_folders() {
     // The other button on a bookmark opens a menu for it.
     point(&mut app, bee.0, bee.1);
     click(&mut app, MouseButton::Right);
-    assert_eq!(labels(&app, 0), ["Open", "Open in new tab", "Open in new window", "Open in private window", "", "Edit\u{2026}", "Delete", "", "New folder\u{2026}", "", "Cut", "Copy", "Paste"]);
+    assert_eq!(labels(&app, 0), ["Open", "Open in new tab", "Open in new window", "Open in private window", "", "Edit\u{2026}", "Delete", "", "New folder\u{2026}", "New separator", "", "Cut", "Copy", "Paste"]);
     point_at(&mut app, Hit::Place(At::Pop(0, Some(3))));
     click(&mut app, MouseButton::Left);
     assert_eq!(app.places.spawned, [format!("private {second}")]);
@@ -439,14 +439,14 @@ fn closed_tabs_and_windows_are_opened_again() {
     point(&mut app, 62.0, 86.0);
     assert_eq!(app.hover, Hit::Forward);
     click(&mut app, MouseButton::Right);
-    assert_eq!(labels(&app, 0), ["B"]);
+    assert_eq!(labels(&app, 0), ["B", "", "Show all history"]);
     key(&mut app, "ArrowDown");
     key(&mut app, "Enter");
     arrive(&mut app);
     assert_eq!((title(&app), app.tabs[1].hist_pos), ("B", 1));
     point(&mut app, 26.0, 86.0);
     click(&mut app, MouseButton::Right);
-    assert_eq!(labels(&app, 0), ["A"]);
+    assert_eq!(labels(&app, 0), ["A", "", "Show all history"]);
     key(&mut app, "Escape");
 
     // A window that closes leaves its tabs written down; another window lists it, and opens it again.
@@ -793,4 +793,169 @@ fn a_script_runs_only_when_it_is_chosen_and_only_in_a_page_of_the_web() {
     app.note(0, Note::OpenTab(js));
     until(&mut app, "the other tab", |a| a.tabs.iter().all(|t| t.loading.is_none()));
     assert!(!ran(&mut app) && title(&app) == "A");
+}
+
+#[test]
+fn what_a_script_writes_is_shown_in_place_of_the_page() {
+    let first = site("written", &[("a.html", A), ("b.html", B)]);
+    let mut app = window(first.clone());
+    places::change(|t, now| {
+        t.add(BAR, None, "Writes", Some("javascript:'<title>Mine</title><p>'+document.title+'<p style=height:3000px>'"), now);
+        t.add(BAR, None, "Counts", Some("javascript:document.body.append('more'),7"), now);
+    });
+    app.run(Act::MarksBar);
+    let visits = places::with(|s| s.history.visits.len());
+    let writes = point_at(&mut app, Hit::Place(At::Item(0)));
+    click(&mut app, MouseButton::Left);
+    until(&mut app, "what the script wrote", |a| title(a) == "Mine" && a.tabs[0].height > 2900.0);
+    // It is at the same place, and no place of its own.
+    let tab = &app.tabs[0];
+    assert_eq!((tab.url.as_ref(), tab.history.len(), tab.hist_pos, tab.scroll, tab.loading.is_none()), (Some(&first), 1, 0, 0.0, true));
+    assert_eq!((app.address.as_str(), places::with(|s| s.history.visits.len())), (first.as_str(), visits));
+    // Loaded again, the page is what its server sends.
+    key(&mut app, "F5");
+    arrive(&mut app);
+    until(&mut app, "the page itself", |a| title(a) == "A");
+    // So it is when it is come back to.
+    point(&mut app, writes.0, writes.1);
+    click(&mut app, MouseButton::Left);
+    until(&mut app, "what the script wrote", |a| title(a) == "Mine");
+    app.load(first.join("b.html").unwrap(), true);
+    arrive(&mut app);
+    until(&mut app, "the next page", |a| title(a) == "B");
+    app.go(-1);
+    arrive(&mut app);
+    until(&mut app, "the page itself", |a| title(a) == "A");
+    // What is no string changes nothing but what the script did.
+    point_at(&mut app, Hit::Place(At::Item(1)));
+    click(&mut app, MouseButton::Left);
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    while std::time::Instant::now() < end {
+        app.read_notes();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!((title(&app), app.tabs[0].history.len()), ("A", 2));
+}
+
+#[test]
+fn separators_stand_on_the_bar_and_in_the_lists() {
+    let first = site("rules", &[("a.html", A)]);
+    let mut app = window(first.clone());
+    places::change(|t, now| {
+        t.add(BAR, None, "One", Some("https://one.example/"), now);
+        t.divide(BAR, None, now);
+        t.add(BAR, None, "Two", Some("https://two.example/"), now);
+        let folder = t.add(BAR, None, "Folder", None, now).unwrap();
+        t.add(folder, None, "In", Some("https://in.example/"), now);
+        t.divide(folder, None, now);
+        t.add(folder, None, "Last", Some("https://last.example/"), now);
+    });
+    app.run(Act::MarksBar);
+    let kinds = |app: &App| app.places.items.iter().map(|n| if n.rule { "-" } else { &n.title[..1] }).collect::<String>();
+    // A press on one does nothing, with any button but the other, which opens its menu.
+    let at = point_at(&mut app, Hit::Place(At::Item(1)));
+    click(&mut app, MouseButton::Left);
+    click(&mut app, MouseButton::Middle);
+    assert_eq!((app.tabs.len(), app.tabs[0].loading.is_none(), app.places.pops.len()), (1, true, 0));
+    click(&mut app, MouseButton::Right);
+    assert_eq!(labels(&app, 0), ["Delete", "", "New folder\u{2026}", "New separator", "", "Cut", "Copy", "Paste"]);
+    key(&mut app, "ArrowDown");
+    key(&mut app, "Enter");
+    assert_eq!(kinds(&app), "OTF");
+    // A new one goes after what the menu was opened for.
+    point_at(&mut app, Hit::Place(At::Item(1)));
+    click(&mut app, MouseButton::Right);
+    let row = labels(&app, 0).iter().position(|l| l == "New separator").unwrap();
+    point_at(&mut app, Hit::Place(At::Pop(0, Some(row))));
+    click(&mut app, MouseButton::Left);
+    assert_eq!(kinds(&app), "OT-F");
+    // It is dragged as a bookmark is.
+    let from = place_of(&mut app, Hit::Place(At::Item(2)));
+    drag(&mut app, from, (at.0 - 4.0, at.1));
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!(kinds(&app), "O-TF");
+    // The keys pass over it: on the bar, and in a list.
+    key(&mut app, "F6");
+    key(&mut app, "F6");
+    key(&mut app, "ArrowRight");
+    key(&mut app, "ArrowRight");
+    key(&mut app, "Enter");
+    assert_eq!(labels(&app, 0), ["In", "", "Last"]);
+    key(&mut app, "ArrowDown");
+    assert_eq!(app.places.pops[0].at, Some(2));
+    // In a list it has a menu too.
+    point_at(&mut app, Hit::Place(At::Pop(0, Some(1))));
+    click(&mut app, MouseButton::Left);
+    assert_eq!(app.places.pops.len(), 1, "a press on it leaves the list open");
+    click(&mut app, MouseButton::Right);
+    assert_eq!(labels(&app, 0)[0], "Delete");
+    key(&mut app, "ArrowDown");
+    key(&mut app, "Enter");
+    assert_eq!(places::with(|s| s.tree.roots[0].kids[3].kids.len()), 2);
+}
+
+#[test]
+fn back_and_forward_held_open_their_lists() {
+    let first = site("held", &[("a.html", A), ("b.html", B), ("c.html", "<title>C</title>c")]);
+    let mut app = window(first.clone());
+    for page in ["b.html", "c.html"] {
+        app.load(first.join(page).unwrap(), true);
+        arrive(&mut app);
+        until(&mut app, "its name", |a| !title(a).is_empty());
+    }
+    let hold = |app: &mut App| {
+        // (As if it had been held for as long as it takes.)
+        app.places.hold.as_mut().unwrap().since -= std::time::Duration::from_secs(1);
+        assert!(app.hold_tick().is_none());
+    };
+    point(&mut app, 26.0, 86.0);
+    button(&mut app, ElementState::Pressed, MouseButton::Left);
+    assert!(app.hold_tick().is_some() && app.places.pops.is_empty() && app.tabs[0].loading.is_none(), "not at once, and nothing is gone to yet");
+    hold(&mut app);
+    assert_eq!(labels(&app, 0), ["B", "A", "", "Show all history"]);
+    // Let go where it is, the list stays; a row chosen goes that many steps.
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((app.places.pops.len(), app.tabs[0].loading.is_none()), (1, true));
+    key(&mut app, "ArrowDown");
+    key(&mut app, "ArrowDown");
+    key(&mut app, "Enter");
+    arrive(&mut app);
+    until(&mut app, "the first page", |a| title(a) == "A");
+    assert_eq!((app.tabs[0].hist_pos, app.tabs[0].history.len()), (0, 3));
+    // With nowhere to go back to there is no list.
+    point(&mut app, 26.0, 86.0);
+    button(&mut app, ElementState::Pressed, MouseButton::Left);
+    assert!(app.places.hold.as_ref().is_none_or(|_| app.state().forward && !app.state().back));
+    if app.places.hold.is_some() {
+        hold(&mut app);
+    }
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert!(app.places.pops.is_empty() && app.tabs[0].loading.is_none());
+    // Forward, drawn down: the list opens at once, and a row is chosen by letting go on it.
+    point(&mut app, 62.0, 86.0);
+    button(&mut app, ElementState::Pressed, MouseButton::Left);
+    point(&mut app, 62.0, 100.0);
+    assert_eq!(labels(&app, 0), ["B", "C", "", "Show all history"]);
+    point_at(&mut app, Hit::Place(At::Pop(0, Some(1))));
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    arrive(&mut app);
+    until(&mut app, "the last page", |a| title(a) == "C");
+    assert_eq!(app.tabs[0].hist_pos, 2);
+    // Let go somewhere else before the list is there, nothing comes of it.
+    point(&mut app, 26.0, 86.0);
+    button(&mut app, ElementState::Pressed, MouseButton::Left);
+    point(&mut app, 400.0, 80.0);
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert!(app.places.pops.is_empty() && app.tabs[0].loading.is_none());
+    // A short press goes one step; with Ctrl, in a tab of its own.
+    point(&mut app, 26.0, 86.0);
+    click(&mut app, MouseButton::Left);
+    arrive(&mut app);
+    until(&mut app, "the page before", |a| title(a) == "B");
+    // The end of the list leads to the whole history.
+    click(&mut app, MouseButton::Right);
+    key(&mut app, "End");
+    key(&mut app, "Enter");
+    arrive(&mut app);
+    assert_eq!(app.tabs.last().unwrap().url.as_ref().map(Url::as_str), Some("about:history"));
 }

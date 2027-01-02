@@ -797,17 +797,33 @@ impl Page {
 
     /// Run a bookmark that is a script, which the user chose while the page at `at` was on show.
     /// It runs as the page's own scripts do, save that the page's policy has no say in what the
-    /// user brings. Only a page of the web is for that: answers whether this is one, and that one.
-    pub fn run_mark(&mut self, net: &mut Net, fonts: &mut Fonts, at: &Url, code: &str) -> bool {
+    /// user brings. Only a page of the web is for that: answers `None` if this is not one, or not
+    /// that one. What the script comes to, if that is a string, is to be shown in place of the
+    /// page (see `written`), unless the script has sent the page elsewhere meanwhile.
+    pub fn run_mark(&mut self, net: &mut Net, fonts: &mut Fonts, at: &Url, code: &str) -> Option<Option<String>> {
         let site = |u: &Url| (u.scheme().to_string(), u.host_str().map(str::to_string), u.port());
         if !self.lives || self.own || !crate::places::runs_in(&self.url) || site(&self.url) != site(at) {
-            return false;
+            return None;
         }
+        let mut said = None;
         let _ = self.look(net, fonts, |js| {
-            js.exec(code, "bookmark");
+            said = js.exec_for(code, "bookmark", true);
             Ok(String::new())
         });
-        true
+        Some(said.filter(|_| self.pending_nav.is_none() && self.pending_history.is_none()))
+    }
+
+    /// The page that a script of this one's wrote in place of it: another document at the same
+    /// address and of the same origin, held to the same policies, as no server sent it.
+    pub fn written(&self, html: &str, net: &mut Net, fonts: &mut Fonts) -> Page {
+        if let Some(held) = crate::csp::handed_on(0) {
+            crate::csp::arriving_from(held);
+        }
+        crate::policy::staying();
+        let (_, vw, vh) = self.view;
+        let mut page = Page::build(&self.url, html, net, fonts, vw, vh, self.lives);
+        (page.status, page.posted) = (self.status, self.posted);
+        page
     }
 
     /// Work out an expression in the page, for the developer tools' console: what it comes to as
